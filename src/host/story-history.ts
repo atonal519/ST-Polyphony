@@ -1,7 +1,7 @@
-import type { StoryHistoryReader, StoryTurn } from '../application/contracts';
+import { sceneRoster,type StoryHistoryReader,type StoryTurn } from '../application/contracts';
 import type { SourceRef } from '../domain/world';
 import { getHostContext, type HostContext } from './host-context';
-import { cleanAssistantStoryText } from './story-text';
+import { cleanAssistantStoryText,readSceneRoster } from './story-text';
 
 type Floor = { seq?: number; sourceIndex?: number; mesCooked?: string; text?: string; is_user?: boolean; isUser?: boolean; is_system?: boolean; isSystem?: boolean; role?: string; extra?: { qianqianjieAutoHide?: { schemaVersion?: number; chatId?: string }; type?: string } };
 type HostMessage = Floor & { mes?: string; swipes?: string[]; swipe_id?: number };
@@ -17,7 +17,8 @@ function floorTurn(floor: Floor, fallbackSeq: number, rawFloor: Floor | undefine
   if (!raw) return null;
   const cleaned = isUser ? null : cleanAssistantStoryText(raw);
   if (cleaned && !cleaned.hasNarrative) return null;
-  return Number.isInteger(seq) && seq > 0 ? { seq, text: cleaned?.text ?? raw, isUser } : null;
+  const roster=isUser?[]:readSceneRoster(rawFloor?messageText(rawFloor)||raw:raw);
+  return Number.isInteger(seq) && seq > 0 ? { seq, text: cleaned?.text ?? raw, isUser,...(roster.length?{[sceneRoster]:roster}:{}) } : null;
 }
 function messageText(message: HostMessage): string { return text(message.mes) || text(message.swipes?.[message.swipe_id ?? 0]); }
 function latestAiSlot(chat: unknown, scopeId: string): number | null {

@@ -92,3 +92,47 @@ test('a rejected end-stage new summary does not erase the identity of its indepe
 test('the actual explicit activityKey alias binds a declared local activity instead of losing its relationship',()=>{
  const r=reply();r.activities=[at('back',{key:'q-task',title:'领取报销单',status:'completed',participantIds:['q']})];r.events=[{...event('receipt','back',['q']),activityKey:'q-task'},{...event('unknown','back',['q']),activityKey:'not-defined'}];delete r.events[0].activityId;delete r.events[1].activityId;const result=applyDevelopment(input(),r);assert.equal(result.addedEvents,1);assert.equal(result.state.events.at(-1).activityId,result.state.activities.find(a=>a.description==='领取报销单').id);
 });
+
+test('an independently valid private progress can establish its local line when the summary omitted subject fields', () => {
+ const activity={id:'local-calls',status:'completed',description:'摘要还替别人决定了后续安排',stageKey:'back',participantIds:['r']};
+ const progress={...event('call','back',['r']),activityId:activity.id,visibility:'private',assertedPersonIds:['r']};
+ const response={stages:[],activities:[activity],events:[progress]};
+ const result=applyDevelopment(input(),response,{memory:state(),referenceStages:stages()});
+ const saved=result.state.events.at(-1), line=result.state.activities.find(item=>item.id===saved.activityId);
+ assert.equal(result.addedEvents,1);
+ assert.equal(line.description,progress.description);
+ assert.equal(line.status,'active');
+ assert.equal(saved.visibility,'private');
+ assert.deepEqual(result.state.knowledge,[]);
+ assert.equal(result.state.processedThroughSeq,story.throughSeq);
+ for (const [summaryPatch,eventPatch] of [
+   [{assertsUser:true},{}], [{assertedPersonIds:['p']},{}], [{assertedPersonIds:['unknown']},{}],
+   [{},{assertsUser:undefined}], [{},{assertedPersonIds:['p']}], [{},{stageKey:'away'}],
+   [{},{participantIds:['q']}], [{},{usesKnowledge:[{personId:'r',eventId:'unknown'}]}],
+   [{},{activityId:'no-such-line'}],
+ ]) {
+   const blocked=applyDevelopment(input(),{...reply(),activities:[{...activity,...summaryPatch}],events:[
+     {...progress,...eventPatch},event('independent','back',['q']),
+   ]});
+   assert.equal(blocked.changedActivities,0);
+   assert.deepEqual(blocked.state.events.slice(1).map(row=>row.description),['independent']);
+ }
+});
+
+test('the same structured roster protects the first stage in scheduling and saving, a later explicit exit still takes effect',async()=>{
+ const {sceneRoster}=await server.ssrLoadModule('/src/application/contracts.ts');
+ const {developmentBoundary}=await server.ssrLoadModule('/src/simulation/stage-boundary.ts');
+ const fresh=input({story:{...story,turns:story.turns.map(t=>({...t,[sceneRoster]:['p']}))}});
+ const entries=stages().map(s=>({...s,onstagePersonIds:[],offstagePersonIds:['p']}));
+ const raw={stages:entries},before=structuredClone(raw);
+ const boundary=developmentBoundary(fresh,raw);
+ assert.deepEqual(boundary.onstagePersonIds,['p']);
+ assert.deepEqual(boundary.stages.map(s=>s.onstagePersonIds),[['p'],[],['p']]);
+ assert.deepEqual(boundary.stages.map(s=>s.offstagePersonIds),[[],['p'],[]]);
+ const result=applyDevelopment(fresh,{...reply(),stages:entries,events:['in','away','back'].map(id=>event(id,id,['p']))});
+ assert.deepEqual(result.state.events.slice(1).map(e=>e.description),['away']);
+ assert.deepEqual(result.state.developmentOnstagePersonIds,['p']);
+ assert.deepEqual(raw,before);
+ fresh.story.turns[1].calibrationEligible=false;
+ assert.deepEqual(developmentBoundary(fresh,raw).onstagePersonIds,[]);
+});

@@ -1,3 +1,4 @@
+import {appointments,scene} from '../application/flow-fixture.mjs';
 import '../../scripts/source-loader.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -289,7 +290,7 @@ test('controller receives the saved wind and carries an exactly linked settlemen
   stored={data:next,revision:expected+1};
   return structuredClone(stored);
  }});
- const app=createPeopleWorld({directory:{readPeople:()=>({status:'ready',scopeId:'q',people,message:''})},repository:repo,
+ const app=createPeopleWorld({qqj:appointments(()=>[other]),directory:{readPeople:()=>({status:'ready',scopeId:'q',people,message:''})},repository:repo,
   history:{readStoryHistory({fromSeq}){return{status:fromSeq>seq?'empty':'ready',throughSeq:seq,latestAiSeq:seq+1,turns:fromSeq>seq?[]:seq===3?input.story.turns:[{seq:5,isUser:false,text:'小林重提结清旧欠款。<!-- QQJ-end 2025-11-06T12:00:00 -->'}]};}},
   story:{readStoryInput(){throw Error('legacy');}},
   config:{getProfile:async()=>({url:'https://offline.invalid',key:'fixture',model:'fixture'})},
@@ -297,21 +298,38 @@ test('controller receives the saved wind and carries an exactly linked settlemen
   createModelRequester:profiles=>createModelRequester(profiles,{async generate(_profile,messages,_max,_signal,onStarted){
    onStarted?.();
    const wire=JSON.parse(messages[1].content),taste=Boolean(wire.changes);
+   if(wire.story){
+    calls.push('review');
+    if(seq===5){
+     assert.equal(wire.previousClock,'2025-11-06T11:00:00');
+     assert.ok(wire.events.some(e=>e.description==='旧欠款结清。'));
+     return JSON.stringify(scene(wire,['P1']));
+    }
+    return JSON.stringify({stages:[{...stage,onstagePersonIds:['P1']}],publicQuotes:[{seq:3,quote,visibility:'public'}],
+      calibration:{facts:[{description:'旧欠款结清。',activityId:'old',participantIds:['P1'],sourceSeqs:[3]}],
+      activityUpdates:[{id:'old',change:{status:'completed'},sourceSeqs:[3]}]}});
+   }
+   if(wire.circleProfiles){
+    calls.push('climate');
+    assert.doesNotMatch(JSON.stringify(wire),/旧欠款结清/);
+    return JSON.stringify({circleClimates:[{circle:1,climate:{tone:'不明',routines:[]}}]});
+   }
    calls.push(taste?'taste':'hearing');
    if(seq===5){
     if(!taste){
-     const linked=wire.events.find(e=>e.description==='旧欠款结清。');
-     assert.equal(wire.previousStoryTime.text,'2025-11-06T11:00:00');
-     assert.equal(linked.activityId,'old');
+     assert.equal(wire.from,'2025-11-06T11:00:00');
+     assert.equal(wire.people[0].name,'吴明');
+     assert.doesNotMatch(JSON.stringify(wire),/旧欠款结清/);
     }
     return JSON.stringify({quietReason:'没有新的变动。'});
    }
    if(taste)return JSON.stringify({stages:[{...stage,onstagePersonIds:['P1']}],atmosphereUpdates:[{key:'wind',circleRef:'foundation:group:shops',personIds:['P1','P2'],
     change:{description:'欠款结清后，街坊一起松了口气。',stageKey:'s',sourceSeqs:[3],assertedPersonIds:[],assertsUser:false,
      observation:{sourceSeq:3,quote,participantIds:['P1']}}}]});
-   assert.equal(wire.atmospheres[0].description,'保存后的公开气氛。');
-   return JSON.stringify({calibration:{facts:[{description:'旧欠款结清。',activityId:'old',participantIds:['P1'],sourceSeqs:[3]}],
-    activityUpdates:[{id:'old',change:{status:'completed'},sourceSeqs:[3]}]}});
+   assert.equal(stored.data.developmentAtmospheres[0].description,'保存后的公开气氛。');
+   assert.doesNotMatch(JSON.stringify(wire),/保存后的公开气氛|旧欠款结清/);
+   return JSON.stringify({quietReason:'平静'});
+
   }}),advancer:{advance(){throw Error('legacy');}}});
  app.configureDevelopment({isEnabled:()=>true,getEveryReplies:()=>100});
  await app.refresh();
@@ -324,7 +342,7 @@ test('controller receives the saved wind and carries an exactly linked settlemen
  await app.startDevelopment();
  assert.equal(app.developmentView.value.error,'');
  assert.equal(stored.data.storyTime.text,'2025-11-06T12:00:00');
- assert.deepEqual(calls,['taste','hearing','taste','hearing']);
+ assert.deepEqual(calls,['review','climate','taste','hearing','review','taste','hearing']);
  assert.ok(reads.length<=2);
 });
 

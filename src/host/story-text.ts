@@ -24,6 +24,19 @@ function removeCompleteDrafts(value: string): string {
   return result + value.slice(cursor);
 }
 
+// Read only the scene header. Illustration prompts also use <characters> inside the body.
+export function readSceneRoster(input:string):string[]{
+  const prefix=removeCompleteDrafts(input).replace(/<!--[\s\S]*?-->/gu,'').split(/<content\s*>/iu,1)[0]!.trim();
+  const header=/^<PreStatus\s*>([\s\S]*?)<\/PreStatus\s*>/iu.exec(prefix)?.[1];
+  if(!header)return [];
+  const lists=[...header.matchAll(/<characters\s*>([^<>]+)<\/characters\s*>/giu)];
+  if(lists.length!==1)return [];
+  const value=lists[0]![1]!.trim();
+  if(!value||/[\[\]{}]/u.test(value))return [];
+  // A middle dot inside a name is not a separator.
+  return value.split(/\s+·\s+|[、,，;；|｜\n]/u).map(name=>name.trim()).filter(Boolean);
+}
+
 function hasNarrative(value: string): boolean {
   let remaining = value.replace(clockComment, '').replace(clockField, '');
   let withoutEmptyWrappers = '';
@@ -38,9 +51,12 @@ function hasNarrative(value: string): boolean {
 export function cleanAssistantStoryText(input: string): { text: string; hasNarrative: boolean } {
   const source = removeCompleteDrafts(input);
   const shared=getSharedBodyWrappers(getHostContext()?.extensionSettings??{});
-  const body=sanitizeStoryBody(source,shared);
   const content=[...source.matchAll(/<\s*\/?\s*content\s*>/gi)];
   const singleContent=content.length===2&&!content[0][0].startsWith('</')&&content[1][0].startsWith('</');
+  // A single formal body excludes top-level author notes. Give the shared parser the whole
+  // floor so an enclosing literal exclusion can still remove the body with its parent.
+  const formal=singleContent&&(shared.keepTags??'content').trim().toLowerCase()==='content';
+  const body=sanitizeStoryBody(formal?'<bmx-floor>'+source+'</bmx-floor>':source,shared);
   const clockFields=[...(singleContent?source.slice(0,content[0].index):source).matchAll(clockField)];
   const clocks=[...clockFields,...source.matchAll(clockComment)].sort((left,right)=>(left.index??0)-(right.index??0)).map(match=>match[0]);
   const narrative=hasNarrative(body);

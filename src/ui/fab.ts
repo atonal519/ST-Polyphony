@@ -42,18 +42,25 @@ export function createFab({ presentation, onClick, documentRef = document, windo
   const root = host.attachShadow({ mode: 'open' });
   const style = documentRef.createElement('style');
   style.textContent = `
-    :host{--qqj-focus-ring:calc(2px * var(--qqj-ui-scale,1));--qqj-motion-fast:150ms;position:fixed;z-index:10061;touch-action:none}
+    :host{--qqj-focus-ring:calc(2px * var(--qqj-ui-scale,1));--qqj-motion-fast:150ms;--qqj-fab-glow:color-mix(in srgb,var(--qqj-fab-primary) 45%,var(--qqj-fab-surface));position:fixed;z-index:10061;touch-action:none}
     button{width:${SIZE}px;height:${SIZE}px;box-sizing:border-box;border:1.5px solid color-mix(in srgb,var(--qqj-fab-primary) 45%,var(--qqj-fab-surface));border-radius:50%;background:transparent;color:var(--qqj-fab-ink);cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.4);touch-action:none;display:grid;place-items:center;padding:0;opacity:.45;transition:transform var(--qqj-motion-fast),box-shadow var(--qqj-motion-fast),color var(--qqj-motion-fast),background var(--qqj-motion-fast),opacity var(--qqj-motion-fast)}
     button:hover{transform:scale(1.1);box-shadow:0 6px 20px rgba(0,0,0,.5);opacity:1}
     button:active{transform:scale(.95)}
+    button[aria-busy="true"]{color:var(--qqj-fab-primary);animation:qqj-fab-breathe 1.4s ease-in-out infinite;opacity:1}
     button:focus-visible{outline:var(--qqj-focus-ring) solid var(--qqj-fab-ink);outline-offset:3px;opacity:1}
     svg{width:24px;height:24px;display:block;stroke-width:.777778}
-    @media(prefers-reduced-motion:reduce){button{transition:none!important}button:hover,button:active{transform:none}}
+    @keyframes qqj-fab-breathe{
+      0%,100%{box-shadow:0 0 4px var(--qqj-fab-glow),0 0 12px var(--qqj-fab-glow)}
+      50%{box-shadow:0 0 10px var(--qqj-fab-glow),0 0 28px var(--qqj-fab-glow),0 0 50px var(--qqj-fab-glow)}
+    }
+    @media(prefers-reduced-motion:reduce){button{transition:none!important}button:hover,button:active{transform:none}button[aria-busy="true"]{animation:none!important}}
   `;
   const button = documentRef.createElement('button');
   button.type = 'button';
   button.setAttribute('aria-label', '打开百面相');
   button.setAttribute('aria-pressed', 'false');
+  // The dock reads the original button's state, including when first collected.
+  button.setAttribute('aria-busy', 'false');
   button.innerHTML = presentation.icon;
   root.appendChild(style);
   root.appendChild(button);
@@ -123,6 +130,9 @@ export function createFab({ presentation, onClick, documentRef = document, windo
   return {
     host,
     button,
+    setBusy(busy: boolean) {
+      button.setAttribute('aria-busy', String(busy));
+    },
     setVisible(enabled: boolean, shown: boolean) {
       const visible = enabled && shown;
       if (!visible && gesture) finish(gesture.id, false);

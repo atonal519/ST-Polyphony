@@ -5,7 +5,9 @@ import { jsonRequestHeaders } from '../host/request-headers';
 import { createPersonCodes, decodeModelResponse, encodePersonReferences } from './person-references';
 import {recordDiagnostic,protectDiagnostic,diagnosticError,type DiagnosticTrace} from '../diagnostics/development';
 
-import { generationBody, ModelError, readCompletion, withModelAttempts } from './transport';
+import {requestPolicy} from './advanced';
+import {deliveryId,receiveGeneration} from './luker-replay';
+import { generationBody, ModelError, withModelAttempts } from './transport';
 export { ModelError, normalizeApiUrl } from './transport';
 
 export function createModelClient({ fetchImpl = (...args: Parameters<typeof fetch>) => fetch(...args), getHeaders = () => getHostContext()?.getRequestHeaders?.() ?? {}, getProcessingPrompt = () => getSharedProcessingPrompt(getHostContext()?.extensionSettings) }: { fetchImpl?: typeof fetch; getHeaders?: () => HeadersInit; getProcessingPrompt?: () => string } = {}) {
@@ -20,14 +22,13 @@ export function createModelClient({ fetchImpl = (...args: Parameters<typeof fetc
       const body = JSON.stringify(generationBody(profile, messages, maxTokens));
       return withModelAttempts(profile, signal, async (attemptSignal, attempt) => {
         onStarted?.();
-        recordDiagnostic(diagnostic,'model-dispatched',{model:profile.model,maxTokens,attempt:attempt+1});
-        const response=await fetchImpl('/api/backends/chat-completions/generate', {
-          method:'POST', headers:jsonRequestHeaders(getHeaders()), signal:attemptSignal, body,
-        });
-        const logResponse=(raw:string)=>recordDiagnostic(diagnostic,'model-response',()=>({
-          httpStatus:response.status, jobId:response.headers?.get?.('x-luker-generation-id'),responseCharacters:raw.length,rawResponse:raw,
+        const jobId=deliveryId();
+        recordDiagnostic(diagnostic,'model-dispatched',{model:profile.model,maxTokens,attempt:attempt+1,jobId});
+        const {response,text,finish,raw}=await receiveGeneration(fetchImpl,jsonRequestHeaders(getHeaders()),body,attemptSignal,
+          jobId,requestPolicy(profile.advanced??{}).timeoutSec,diagnostic);
+        recordDiagnostic(diagnostic,'model-response',()=>({
+          httpStatus:response.status, jobId:response.headers?.get?.('x-luker-generation-id')??jobId,responseCharacters:raw.length,rawResponse:raw,
         }));
-        const {text,finish}=await readCompletion(response,attemptSignal,logResponse);
         attemptSignal.throwIfAborted();
         if (finish==='length'||finish==='max_tokens') {
           if (!acceptCompleteRows) throw new ModelError('模型输出达到长度上限，结果不完整；可在设置中更换支持更长输出的模型后重新更新。',response.status,'output_truncated');
@@ -45,7 +46,8 @@ export function createModelRequester(profiles: { primary: ModelProfile; secondar
     const profile = task === 'plan' ? profiles.secondary : profiles.primary;
     const record = input !== null && typeof input === 'object' && !Array.isArray(input) ? input as Record<string, unknown> : {};
     const people = record.people ?? record.knownPeople ?? (task==='atmosphere'?(record.background as {people?:unknown}|undefined)?.people:undefined);
-    const personCodes = createPersonCodes(people);
+    const contacts=task==='development'&&Array.isArray(record.contacts)?record.contacts.map(c=>({id:c.personId})):[];
+    const personCodes = createPersonCodes(contacts.length&&Array.isArray(people)?[...people,...contacts]:people);
     recordDiagnostic(diagnostic,'model-encoding',{personCodes:Object.fromEntries([...personCodes].map(([id,code])=>[code,id]))});
     try {
     const response = await client.generate(profile, [

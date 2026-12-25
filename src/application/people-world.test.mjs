@@ -141,7 +141,7 @@ test('an unadoptable non-empty batch does not save or consume the story floor an
     advancer: { advance: advanceBatch },
   });
   await app.refresh(); await app.advanceToCurrent();
-  assert.match(app.state.value.error, /尚未记录本段/);
+  assert.match(app.state.value.error, /本段模型结果未能读取或关联到人物、活动及事件，尚未保存/);
   assert.equal(app.state.value.processedThroughSeq, null);
   await app.advanceToCurrent();
   assert.equal(modelCalls, 4);
@@ -166,7 +166,7 @@ test('the production story reader sends one cleaned body to both material reads 
   assert.equal(modelCalls.length, 2);
   assert.equal(materialReads.length, 2);
   const inputs = [materialReads[0].question, modelCalls[0].input.story, materialReads[1].question, modelCalls[1].input.story];
-  assert.match(materialReads[0].question, /正式正文/); assert.match(modelCalls[0].input.story, /正式正文/); assert.match(modelCalls[1].input.story, /正式正文/);
+  assert.deepEqual(materialReads.map(r=>r.question),['','继续']); assert.match(modelCalls[0].input.story, /正式正文/); assert.match(modelCalls[1].input.story, /正式正文/);
   for (const input of inputs) assert.doesNotMatch(input, /审核草稿|作者评论不得出现/);
   assert.equal(saves, 1);
   assert.equal(app.state.value.processedThroughSeq, 2);

@@ -10,7 +10,6 @@ import DevelopmentControls from '@/ui/DevelopmentControls.vue';
 import {installHearingInjection} from '@/host/hearing-injection';
 import { subscribeStoryCompletion } from '@/host/story-completion';
 import {completedStorySeq,hasCompletedStoryReplies} from '@/host/story-history';
-import {currentQQJScope} from '@/sources/qqj-readiness';
 import {createSmellGeneration} from '@/application/smell-generation';
 import type {createPluginSettings} from '@/host/plugin-settings';
 import type { DevelopmentView } from '@/application/development';
@@ -20,13 +19,13 @@ import type { AppearanceState } from '@/ui/appearance';
 import type {GeneralSettings} from '@/host/general-settings';
 
 const props = defineProps<{ general:GeneralSettings; updates:any; renderMarkdown:(value:string)=>string; dependencies: ControllerDependencies; materialReader: QuestionMaterialReader; config: ControllerDependencies['config']; enabledSettings: ReturnType<typeof createPluginSettings>; visible: boolean; appearance: AppearanceState; preferences: AppearancePreferences; saveAppearance(patch: Partial<AppearancePreferences>): void; destroyAppearance(): void; syncFab(): void }>();
-const emit = defineEmits<{ close: [restoreFocus?: boolean] }>();
+const emit = defineEmits<{ close: [restoreFocus?: boolean]; busy: [active: boolean] }>();
 const controller = createPeopleWorld(props.dependencies);
 controller.configureDevelopment(props.enabledSettings);
 watchDevelopmentFailure(controller.developmentView);
 const history=props.dependencies.history;
 const smell=props.dependencies.publicMessages&&history?createSmellGeneration({
-  repo:props.dependencies.publicMessages,getScope:currentQQJScope,
+  repo:props.dependencies.publicMessages,getScope:props.dependencies.qqj.scope,
   getSchedule:props.enabledSettings.getSmellSchedule,setSchedule:props.enabledSettings.saveSmellSchedule,enabled:props.enabledSettings.isEnabled,
   frontier:completedStorySeq,repliesDue:hasCompletedStoryReplies,
   readStory:(scope,through)=>history.readStoryHistory({scopeId:scope,fromSeq:Math.max(1,through-8),readyThroughSeq:through,stableOnly:true}),
@@ -37,7 +36,7 @@ const injectHearing=ref(props.enabledSettings.hearingInjectionEnabled());
 const injectionError=ref('');
 const injection=installHearingInjection({
   enabled:()=>props.enabledSettings.isEnabled()&&props.enabledSettings.hearingInjectionEnabled(),
-  world:()=>controller.state.value.world as ControllerState['world'],refresh:controller.refresh,
+  scope:props.dependencies.qqj.scope,world:()=>controller.state.value.world as ControllerState['world'],refresh:controller.refresh,
 });
 function setInjection(value:boolean) {
   try {
@@ -54,7 +53,7 @@ onMounted(() => {
     const kind=typeof type==='string'?type:undefined;
     void controller.onStoryCompleted({source,eventSeq:seq,eventType:kind??''});
     if(source==='rendered'&&seq!==null)void smell?.onRendered(seq,kind);
-    if(source==='qqj-ready'&&props.visible&&smell&&['smell','settings'].includes(page.value)&&smell.view.value.scopeId!==currentQQJScope()){
+    if(source==='qqj-ready'&&props.visible&&smell&&['smell','settings'].includes(page.value)&&smell.view.value.scopeId!==props.dependencies.qqj.scope()){
       if(page.value==='smell')void smell.refresh();
       else smell.syncScope();
     }
@@ -70,6 +69,10 @@ const senses=ref<InstanceType<typeof FourSenses>>();
 const settings=computed(()=>page.value==='settings');
 const enabled = ref(props.enabledSettings.isEnabled());
 const operationBusy = computed(() => controller.state.value.busy);
+watch(() => {
+  const { status, saving } = controller.developmentView.value;
+  return (operationBusy.value && (status === 'running' || saving)) || smell?.view.value.busy === true;
+}, active => emit('busy', active));
 const enabledStore={isEnabled:()=>props.enabledSettings.isEnabled(),get:()=>({pluginEnabled:props.enabledSettings.isEnabled()}),update:(patch:{pluginEnabled:boolean})=>props.enabledSettings.saveEnabled(patch.pluginEnabled)};
 function onEnabledChange(next:boolean){enabled.value=next;if(!next){injection.clear();controller.stopDevelopment();smell?.stop();}props.syncFab();}
 
@@ -93,7 +96,7 @@ function cycleTheme() {
 function toggleFab() { saveHeaderAppearance({ fabShow: !props.preferences.fabShow }); }
 
 async function editCircle(edit:TasteCircleEdit) {
-  if(currentQQJScope()!==edit.scopeId)throw Error('聊天已切换，请回到对应聊天编辑。');
+  if(props.dependencies.qqj.scope()!==edit.scopeId)throw Error('聊天已切换，请回到对应聊天编辑。');
   await controller.editTasteCircle(edit);
 }
 function handleEscape() { if(smellOpen.value)void senses.value?.closeSmell();else emit('close'); }

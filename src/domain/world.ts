@@ -65,6 +65,10 @@ export interface WorldEvent {
   continuingForPersonIds?: string[];
   /** Short publicly observable excerpt of this event, suitable for a scene cue. */
   publicCue?: string;
+  /** A passing sighting is not an introduction or an address for future messages. */
+  sighting?:true;
+  /** Which archived article was read; the event proves reading, not the truth of its contents. */
+  publication?: {recordId:string;entryIndex:number;basisEventId?:string};
   visibility?: 'private';
   eventLinks?: Array<{eventId:string;kind:'continues'|'caused-by'}>;
 }
@@ -81,6 +85,7 @@ export interface Knowledge {
   reason: string;
   fromPersonId?: string;
   viaEventId?: string;
+  previousViaEventId?: string;
   sources: SourceRef[];
   correction?: KnowledgeCorrection;
 }
@@ -113,6 +118,8 @@ export interface WorldSnapshot {
   developmentOnstagePersonIds?: readonly string[];
   lastHearingWindow?: {id:string; checkpointActivityIds?:readonly string[]};
   publicMessageIndex?:PublicMessageRef[];
+  publicTurns?:Array<{seq:number;text:string}>;
+  processedThroughSeq?:number|null;
   activities: Activity[];
   events: WorldEvent[];
   knowledge: Knowledge[];

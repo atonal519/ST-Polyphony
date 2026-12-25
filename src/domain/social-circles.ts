@@ -1,3 +1,4 @@
+import {groupFeeling} from './circle-climate';
 import {combineEmotions,readEmotion,type EmotionValues} from './emotion';
 import type {DevelopmentAtmosphere,WorldEvent,WorldSnapshot} from './world';
 import {foundationReferences,type TasteCircleSettings,type WorldFoundation} from './world-foundation';
@@ -24,17 +25,17 @@ function editContext(circle:SocialContext,taste:TasteCircleSettings|undefined,na
  return [{...circle,taste,personIds,...(members?{members:personIds.map(personId=>memberById.get(personId)??{personId})}:{})}];
 }
 /** The foundation owns the current social object; mood never creates membership or a group. */
-export function socialContexts(people:Identity[],state:Pick<SocialWorld,'foundation'|'events'>):SocialContext[] {
+export function socialContexts(people:Identity[],state:Pick<SocialWorld,'foundation'|'events'>,overview:'taste'|'membership'='taste'):SocialContext[] {
  const names=new Map(people.map(person=>[person.id,person.displayName??person.name??'']));
  const valid=new Set(foundationReferences(state.foundation,state.events).map(ref=>ref.id));
  const groups=(state.foundation?.groups??[]).flatMap(group=>{
   const id='foundation:group:'+group.id;if(!valid.has(id))return [];
   const members=group.members.filter(member=>!member.toWindowId&&names.has(member.personId)).map(({personId,role})=>({personId,...(role?{role}:{})}));
-  return editContext({id,entityId:group.id,kind:'group',name:group.name,description:group.description,personIds:members.map(member=>member.personId),members},group.taste,names);
+  return editContext({id,entityId:group.id,kind:'group',name:group.name,description:group.description,personIds:members.map(member=>member.personId),members},overview==='taste'?group.taste:undefined,names);
  });
  const relations=(state.foundation?.relations??[]).flatMap(relation=>{
   const id='foundation:relation:'+relation.id;if(!valid.has(id)||!names.has(relation.fromPersonId)||!names.has(relation.toPersonId))return [];
-  return editContext({id,entityId:relation.id,kind:'relation',name:`${names.get(relation.fromPersonId)}（${relation.fromRole}）—${names.get(relation.toPersonId)}（${relation.toRole}）`,description:'已明确的直接关系',personIds:[relation.fromPersonId,relation.toPersonId],fromPersonId:relation.fromPersonId,toPersonId:relation.toPersonId,fromRole:relation.fromRole,toRole:relation.toRole,directed:relation.directed},relation.taste,names);
+  return editContext({id,entityId:relation.id,kind:'relation',name:`${names.get(relation.fromPersonId)}（${relation.fromRole}）—${names.get(relation.toPersonId)}（${relation.toRole}）`,description:'已明确的直接关系',personIds:[relation.fromPersonId,relation.toPersonId],fromPersonId:relation.fromPersonId,toPersonId:relation.toPersonId,fromRole:relation.fromRole,toRole:relation.toRole,directed:relation.directed},overview==='taste'?relation.taste:undefined,names);
  });
  return [...groups,...relations];
 }
@@ -99,14 +100,19 @@ function ownedAtmospheres(state:SocialWorld,circles:SocialContext[],people:Ident
 }
 /** Unbound legacy rows remain stored for taste repair, but are not background for hearing/retrieval. */
 export function boundAtmospheres(people:Identity[],state:SocialWorld):DevelopmentAtmosphere[] {return ownedAtmospheres(state,socialContexts(people,state),people);}
-export function tasteCircles(world:Pick<WorldSnapshot,'people'|'foundation'|'events'|'atmospheres'>):TasteCircle[] {
+export function tasteCircles(world:Pick<WorldSnapshot,'people'|'foundation'|'events'|'atmospheres'>&Partial<Pick<WorldSnapshot,'storyTime'>>):TasteCircle[] {
  const circles=socialContexts(world.people,world),moods=ownedAtmospheres(world,circles,world.people),byCircle=new Map<string,DevelopmentAtmosphere[]>();
  for(const mood of moods){const rows=byCircle.get(mood.circleRef!)??[];rows.push(mood);byCircle.set(mood.circleRef!,rows);}
  return circles.flatMap(circle=>{const rows=byCircle.get(circle.id)??[];if(circle.kind==='relation'&&!rows.length&&!circle.taste?.manualTitle&&!Array.isArray(circle.taste?.personIds))return [];
-  const emotionValues=combineEmotions(rows.map(row=>readEmotion(row.emotion)?.values));
+  const group=circle.kind==='group'&&!circle.taste?.personIds?world.foundation?.groups.find(g=>g.id===circle.entityId):undefined;
+  const local=group&&groupFeeling(group,world.events,world.storyTime?.text);
+  const emotionValues=combineEmotions([local?.values,...rows.map(row=>readEmotion(row.emotion)?.values)]);
   // Each saved wind can contain a background paragraph followed by its own change.
   const descriptions=new Set(rows.flatMap(row=>row.description.split(/\r?\n[ \t]*\r?\n/u).map(part=>part.trim()).filter(Boolean)));
-  const description=descriptions.size?[...descriptions].join('\n\n'):Array.isArray(circle.taste?.personIds)?'成员已调整，等待新的风向。':circle.description;
+  const background=descriptions.size?[...descriptions].join('\n\n'):Array.isArray(circle.taste?.personIds)?'成员已调整，等待新的风向。':circle.description;
+  const tone=local?.baseline?'平日相处'+local.baseline+'。':'';
+  const change=local?.recent?(local.recent.limited?'最近几位成员之间':'最近圈内')+'气氛'+local.recent.tone+'。':'';
+  const description=[tone+change,background].filter(Boolean).join('\n\n');
   return [{id:circle.id,title:rows[0]?.title??circleTitle(circle,world.people),description,personIds:circle.personIds,atmosphereIds:rows.map(row=>row.id),...(emotionValues?{emotionValues}:{}),...(rows.length===1&&rows[0].visual?{visual:rows[0].visual}:{})}];
  });
 }

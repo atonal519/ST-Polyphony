@@ -2,8 +2,8 @@ import { extractJson } from '../simulation/json';
 import { constructionResponse, publicMessageOutput, readStructuredPrefix } from '../simulation/construction-response';
 
 type PersonMap = Map<string, string>;
-const personReferenceFields = new Set(['foundationPendingPersonIds','foundationPersonalityPendingPersonIds','qqjPersonId','fromPersonId','toPersonId','personId', 'person_id', 'person', 'personIds', 'participantIds', 'selectedPersonIds', 'people', 'continuingForPersonIds', 'interactionPersonIds', 'interaction_person_ids', 'onstagePersonIds', 'offstagePersonIds', 'previousOnstagePersonIds', 'cameraPersonIds', 'assertedPersonIds']);
-const personTables = new Set(['people', 'knownPeople', 'selectedPeople']);
+const personReferenceFields = new Set(['foundationPendingPersonIds','foundationPersonalityPendingPersonIds','qqjPersonId','fromPersonId','toPersonId','personId', 'person_id', 'person', 'personIds', 'participantIds','jointParticipantIds', 'selectedPersonIds', 'people', 'continuingForPersonIds', 'interactionPersonIds', 'interaction_person_ids', 'onstagePersonIds', 'offstagePersonIds', 'previousOnstagePersonIds', 'cameraPersonIds', 'assertedPersonIds']);
+const personTables = new Set(['people', 'knownPeople', 'selectedPeople','pendingProfiles','traits']);
 
 function mapReference(value: unknown, ids: PersonMap): unknown {
   if (typeof value === 'string') return ids.get(value) ?? value;

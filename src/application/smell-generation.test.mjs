@@ -197,3 +197,51 @@ test('media records list via IDs only, retain partial saves and stay scoped',asy
   assert.deepEqual(operations,['write','ids','ids']);
   assert.equal((await repo.read('test',refs))[0].entries[0].body,feature.body);
 });
+
+test('public witnesses take priority over random names, speculation cannot invent, swap or overwrite observations',async()=>{
+ const {generatePublicMessages}=await import('../simulation/public-messages.ts');
+ const {readPublicMessage,publicMessageText}=await import('../domain/public-messages.ts');
+ const people=Array.from({length:36},(_,i)=>({id:'p'+i,displayName:'居民'+String(i).padStart(2,'0'),aliases:[]}));
+ const quote='居民34和居民35一起搭起雨篷。';
+ const cue={id:'secret-id',description:quote+'两人离开。',participantIds:['p34','p35'],publicCue:quote,sources:[]};
+ const recentEvents=[cue,{...cue,description:'居民34收起账本',publicCue:'居民34收起账本',visibility:'private'},
+  {...cue,description:'居民34拿着钥匙',publicCue:'居民34拿着钥匙',correction:{}},
+  {...cue,description:'居民00递了信',publicCue:'居民00递了信'}];
+ const messages=await generatePublicMessages({story,people,protectedIds:['p0'],recentEvents,channels:[],creativeSeed:'local',
+  model:{async request({input}){
+   assert.deepEqual(input.publicClues,[{id:'C1',quote,participantIds:['p34','p35']}]);
+   assert.doesNotMatch(JSON.stringify(input),/账本|钥匙|递了信|secret-id|两人离开/);
+   const third=input.rumorCandidates[2].personId;
+   const draft={...note,medium:'传闻',type:'街谈',source:'门房',title:'新搭档',assertedPersonIds:['p34','p35'],
+    rumor:{observation:'模型伪造的见闻'},body:'居民34和居民35会不会是要搭伙？'};
+   return {publicMessages:[{...draft,clueId:'C1'},{...draft,body:'听说他们打算摆摊。'},
+    {...draft,body:'哎你看见没，居民34带来三只雨伞。'},
+    {...draft,clueId:'C1',body:'我亲眼看见他收了钱。'},
+    {...draft,clueId:'C1',assertedPersonIds:[third],body:'换人了？'},
+    {...draft,clueId:'C1',body:people.find(p=>p.id===third).displayName+'也会加入吗？'},
+    {...draft,clueId:'C2',body:'还有新消息？'}]};
+  }}});
+ assert.equal(messages.length,2);
+ const archived=messages.map(row=>readPublicMessage(JSON.parse(JSON.stringify(row))));
+ assert.equal(archived[0].rumor.observation,quote);
+ assert.equal(archived[0].rumor.basisEventId,'secret-id');
+ assert.doesNotMatch(publicMessageText(archived[0]),/secret-id/);
+ assert.deepEqual(archived[1].rumor,{});
+ assert.match(publicMessageText(archived[0]),/街坊见闻.*雨篷。\n街坊猜测.*搭伙/);
+ assert.match(publicMessageText(archived[1]),/^未经证实的传闻/);
+ assert.equal(publicMessageText(note),note.body);
+});
+
+test('reported metadata cannot add allegations and gossip cannot manufacture a named quotation',async()=>{
+ const {generatePublicMessages}=await import('../simulation/public-messages.ts');
+ const quote='车站公告：明日停运。';
+ const messages=await generatePublicMessages({story:{...story,turns:[{...story.turns[0],text:quote}]},
+  people:[{id:'a',displayName:'张三',aliases:[]}],protectedIds:[],channels:[],creativeSeed:'test',
+  model:{request:async()=>({publicMessages:[
+   {...note,medium:'公告',mode:'reported',source:'车站公告',type:'张三造成事故',title:'张三引发停运',body:'明日停运',quote},
+   {...note,medium:'传闻',type:'闲话',body:'张三说：「我拿了钱。」',assertedPersonIds:['a']}
+  ]})}});
+ assert.equal(messages.length,1);
+ assert.equal(messages[0].title,'明日停运');
+ assert.doesNotMatch(JSON.stringify(messages),/张三/);
+});

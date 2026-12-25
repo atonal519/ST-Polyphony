@@ -1,3 +1,4 @@
+import {appointments,scene} from '../application/flow-fixture.mjs';
 import '../../scripts/source-loader.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -87,14 +88,15 @@ test('hearing uses already supplied effective life evidence; unknown IDs, invali
 function productionFixture({fill=true,initialState=state('',{events:[{id:'past',activityId:null,title:'帮忙修柜',description:'他仔细核对合页，并向同伴解释检查的理由。',participantIds:[qid],sources:[{kind:'simulation',id:'old',label:'已存生活'}],storyTime:null}]}),live=[person()]}={}){
  let envelope=initialState&&{revision:1,data:initialState},through=2,books=0,sharedReads=0,saves=0,taste=0;
  const calls=[];const repo=createWorldRepository({async get(){return structuredClone(envelope);},async put(_c,_id,data,revision){assert.equal(revision,envelope?.revision??0);data=structuredClone(data);if(fill&&saves===0)data.foundation.people[0].disposition+='（保存ACK）';envelope={revision:revision+1,data};saves++;return structuredClone(envelope);}});
- const create=()=>{const app=createPeopleWorld({directory:{readPeople:()=>({status:'ready',scopeId:'scope',people:live,message:''})},repository:repo,
+ const create=()=>{const app=createPeopleWorld({qqj:appointments(()=>live.map(p=>p.qqjPersonId??p.id)),directory:{readPeople:()=>({status:'ready',scopeId:'scope',people:live,message:''})},repository:repo,
   history:{readStoryHistory({fromSeq}){return{...story,throughSeq:through,turns:fromSeq>through?[]:[{seq:through,isUser:false,text:'店里照常营业。'}],status:fromSeq>through?'empty':'ready',latestAiSeq:through+1};}},story:{readStoryInput(){throw Error('legacy');}},
   worldSettings:{async read(){books++;throw Error('personality gap must not reread books');}},
   materials:{async readForQuestion(){throw Error('shared batch required');},async readForQuestions(requests){sharedReads++;return requests.map(()=>({status:'ready',message:'',routerText:'',materials:[{personId:qid,profileText:'- personality: 做事谨慎，开口前先确认。',stateText:'',memoryText:'',refs:[],sources:[publicSource]}],coverage:{partial:false}}));}},
   config:{getProfile:async()=>({url:'https://offline.invalid',key:'fake',model:'fixture'})},
-  createModelRequester:profiles=>createModelRequester(profiles,{async generate(_profile,messages,_max,_signal,onStarted){onStarted?.();const input=JSON.parse(messages[1].content),isTaste=Object.hasOwn(input,'presentationRequests'),actor=(input.people??input.background.people)[0];calls.push({input,system:messages[0].content,isTaste});
-   if(isTaste){taste++;return JSON.stringify({atmosphereUpdates:[],quietReason:'店内照常经营',...(fill&&taste===1?{foundation:{people:[{id:actor.id,disposition:'做事谨慎，开口前先确认。',sourceIds:[qid]}]}}:{})});}
-   const s={key:'now',sourceSeqs:[through],onstagePersonIds:[],offstagePersonIds:[]};return JSON.stringify({stages:[s],activities:[],events:[],knowledge:[],quietReason:'当前没有其他变化',...(fill&&taste===1?{foundation:{people:[{id:actor.id,disposition:'做事谨慎克制，协作时愿意解释核对的理由。',basisEventIds:[input.events[0].id],stageKey:'now',assertedPersonIds:[],assertsUser:false}]}}:{})});
+  createModelRequester:profiles=>createModelRequester(profiles,{async generate(_profile,messages,_max,_signal,onStarted){onStarted?.();const input=JSON.parse(messages[1].content),isTaste=Object.hasOwn(input,'background'),actor=(input.people??input.background.people)[0];calls.push({input,system:messages[0].content,isTaste});
+   if(input.story)return JSON.stringify({...scene(input),traits:fill&&taste===0?[{id:actor.id,disposition:'做事谨慎，开口前先确认。'}]:[]});
+   if(isTaste){taste++;return JSON.stringify({atmosphereUpdates:[],quietReason:'店内照常经营'});}
+   const s={key:'now',sourceSeqs:[through],onstagePersonIds:[],offstagePersonIds:[]};return JSON.stringify({stages:[s],activities:[],events:[],knowledge:[],quietReason:'当前没有其他变化',...(fill&&taste===1?{foundation:{people:[{id:actor.id,disposition:'做事谨慎克制，协作时愿意解释核对的理由。',basisEventIds:[input.direct[0].id],stageKey:'now',assertedPersonIds:[],assertsUser:false}]}}:{})});
   }}),advancer:{advance(){throw Error('legacy');}}});app.configureDevelopment({isEnabled:()=>true,getEveryReplies:()=>100});return app;};
  return{app:create(),create,calls,setPeople(people){live=people;},next(){through++;},get data(){return envelope?.data;},get books(){return books;},get sharedReads(){return sharedReads;},get saves(){return saves;}};
 }
@@ -102,16 +104,16 @@ test('the first unknown avatar survives personality enrichment and a fresh contr
  const f=productionFixture();await f.app.refresh();
  assert.equal(f.app.state.value.world.people[0].temperament,'unknown');
  assert.equal(f.saves,0);
- await f.app.startDevelopment();assert.equal(f.app.developmentView.value.error,'');assert.equal(f.calls.length,2);assert.equal(f.saves,2);
- assert.deepEqual(f.calls[0].input.foundationPersonalityPendingPersonIds,['P1']);assert.match(f.calls[1].input.foundation.people[0].disposition,/保存ACK/);assert.equal(f.data.foundation.people[0].disposition,'做事谨慎克制，协作时愿意解释核对的理由。');
+ await f.app.startDevelopment();assert.equal(f.app.developmentView.value.error,'');assert.equal(f.calls.length,3);assert.equal(f.saves,2);
+ assert.deepEqual(f.calls[0].input.foundationPersonalityPendingPersonIds,['P1']);assert.match(f.calls[2].input.people[0].personality,/保存ACK/);assert.equal(f.data.foundation.people[0].disposition,'做事谨慎克制，协作时愿意解释核对的理由。');
  assert.equal(f.app.state.value.world.people[0].temperament,'unknown');
  assert.equal(f.data.avatarTemperaments?.[qid],'unknown');
- f.next();await f.app.startDevelopment();assert.equal(f.app.developmentView.value.error,'');assert.equal(f.calls.length,4);assert.equal(f.saves,3);assert.equal(f.sharedReads,2);assert.equal(f.books,0);
- assert.deepEqual(f.calls[2].input.presentationRequests,[{personId:'P1',identityRelations:'identityRelations: 与乙共事'}]);assert.deepEqual(f.calls[2].input.foundationPersonalityPendingPersonIds,[]);
+ f.next();await f.app.startDevelopment();assert.equal(f.app.developmentView.value.error,'');assert.equal(f.calls.length,6);assert.equal(f.saves,3);assert.equal(f.sharedReads,2);assert.equal(f.books,0);
+ assert.deepEqual(f.calls[3].input.presentationRequests,[{personId:'P1',identityRelations:'identityRelations: 与乙共事'}]);assert.deepEqual(f.calls[3].input.foundationPersonalityPendingPersonIds,[]);
  const reopened=f.create();await reopened.refresh();assert.equal(reopened.state.value.world.people[0].temperament,'unknown');assert.equal(f.saves,3);
  for(const call of f.calls)assert.doesNotMatch(call.system+JSON.stringify(call.input),/avatarTemperaments|temperament/);
- assert.match(f.calls[0].system,/当前情绪.*长期性格/);assert.match(f.calls[1].system,/已存.*经历/);
- assert.match(f.calls[1].system,/同答foundation\.groups\/relations可引用已接纳event key/);assert.doesNotMatch(f.calls[1].system,/同答foundation可引用/);
+ assert.match(f.calls[0].system,/当前情绪.*长期性格/);assert.match(f.calls[2].system,/已存亲历/);
+ assert.equal(f.calls[2].input.presentationRequests,undefined);assert.equal(f.calls[1].input.pendingProfiles,undefined);
 });
 test('refreshes lock the first current profile on the canonical person while valid relationship hints and normal writes still work',async()=>{
  const stable='old-local-id',companion={id:'companion',displayName:'乙',aliases:[],description:'已知同事',source:book};
@@ -129,7 +131,7 @@ test('refreshes lock the first current profile on the canonical person while val
  await f.app.refresh();await f.app.refresh();check();
  assert.equal(f.saves,0);assert.equal(f.calls.length,0);assert.equal(f.data.avatarTemperaments,undefined);
  await f.app.startDevelopment();assert.equal(f.app.developmentView.value.error,'');check();
- assert.equal(f.saves,2);assert.equal(f.calls.length,2);
+ assert.equal(f.saves,2);assert.equal(f.calls.length,4);
  assert.deepEqual(f.data.avatarTemperaments,{[stable]:'reserved',[companion.id]:'unknown'});
  assert.deepEqual(f.data.developmentPresentation,[hint]);
  assert.deepEqual(f.calls[0].input.presentationRequests,[]);
@@ -144,7 +146,7 @@ test('a chat without a saved world locks the ID-seeded fallback in memory throug
  assert.deepEqual(smilePreset(same.id,same.temperament),smilePreset(first.id,first.temperament));
  assert.equal(f.saves,0);assert.equal(f.calls.length,0);assert.equal(f.data,undefined);
 });
-test('unknown personality may stay empty through normal two-call rounds without blocking life or rescanning books',async()=>{
- const f=productionFixture({fill:false});await f.app.refresh();await f.app.startDevelopment();f.next();await f.app.startDevelopment();assert.equal(f.app.developmentView.value.error,'');assert.equal(f.calls.length,4);assert.equal(f.sharedReads,2);assert.equal(f.books,0);assert.equal(f.data.foundation.people[0].disposition,'');
- for(const call of f.calls)assert.deepEqual(call.input.foundationPersonalityPendingPersonIds,['P1']);
+test('unknown personality may stay empty through normal separated rounds without blocking life or rescanning books',async()=>{
+ const f=productionFixture({fill:false});await f.app.refresh();await f.app.startDevelopment();f.next();await f.app.startDevelopment();assert.equal(f.app.developmentView.value.error,'');assert.equal(f.calls.length,6);assert.equal(f.sharedReads,2);assert.equal(f.books,0);assert.equal(f.data.foundation.people[0].disposition,'');
+ for(const call of f.calls.filter(call=>call.input.story))assert.deepEqual(call.input.foundationPersonalityPendingPersonIds,['P1']);
 });

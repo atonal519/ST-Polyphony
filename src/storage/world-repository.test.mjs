@@ -3,22 +3,22 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { createServer } from 'vite';
-import express from '/home/admin/sillytavern/node_modules/express/index.js';
 
-let server; let createBainiaoClient; let createWorldRepository; let createEmptyState; let registerRoutes; let RecordStore;
+let server; let createBainiaoClient; let createWorldRepository; let createEmptyState;
 test.before(async () => {
   server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false }, appType: 'custom' });
   ({ createBainiaoClient } = await server.ssrLoadModule('/src/storage/bainiao-client.ts'));
   ({ createWorldRepository } = await server.ssrLoadModule('/src/storage/world-repository.ts'));
   ({ createEmptyState } = await server.ssrLoadModule('/src/domain/world-state.ts'));
-  ({ registerRoutes } = await import(pathToFileURL('/home/admin/sillytavern/plugins/ST-BaiNiaoData/src/routes.mjs')));
-  ({ RecordStore } = await import(pathToFileURL('/home/admin/sillytavern/plugins/ST-BaiNiaoData/src/store.mjs')));
 });
 test.after(async () => { await server?.close(); });
 
 test('production Dollars client and repository publish one isolated world record through BaiNiao production routes/store', { skip: process.env.DOLLARS_REAL_BAINIAO_HTTP !== '1' }, async () => {
+  const backend = new URL('../../../../../../../plugins/ST-BaiNiaoData/src/', import.meta.url);
+  const { default: express } = await import('express');
+  const { registerRoutes } = await import(new URL('routes.mjs', backend));
+  const { RecordStore } = await import(new URL('store.mjs', backend));
   const root = await mkdtemp(join(tmpdir(), 'dollars-world-'));
   let httpServer;
   try {

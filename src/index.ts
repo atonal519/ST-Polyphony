@@ -1,5 +1,5 @@
 import { version } from '../package.json';
-import manifest from '../manifest.json';
+import {update_notice as noticePath} from '../manifest.json';
 import { createApp } from 'vue';
 import { h, ref, shallowRef, nextTick, watch } from 'vue';
 import App from '@/App.vue';
@@ -13,11 +13,11 @@ import {createGeneralSettings} from '@/host/general-settings';
 import {createPluginUpdates} from '@/ui/native-settings.js';
 import {jsonRequestHeaders} from '@/host/request-headers';
 import { getHostContext } from '@/host/host-context';
-import { createQQJPeopleReader } from '@/sources/qqj-people';
+import { createQQJWorld } from '@/sources/qqj-world';
 import { createQQJReadinessReader } from '@/sources/qqj-readiness';
 import { createQQJQuestionMaterialReader } from '@/sources/qqj-context';
 import { createStoryInputReader } from '@/host/story-input';
-import {createWorldSettingsReader} from '@/host/world-settings';
+
 import { createStoryHistoryReader } from '@/host/story-history';
 import { createWorldRepository } from '@/storage/world-repository';
 import { createBainiaoClient } from '@/storage/bainiao-client';
@@ -36,7 +36,7 @@ import brandLogo from '@/visuals/baimian-logo.svg?raw';
 
 const HOST_ID = 'dollars-world-host';
 const MENU_ITEM_ID = 'dollars-world-open';
-const reader = createQQJPeopleReader();
+const qqj = createQQJWorld();
 const materialReader = createQQJQuestionMaterialReader();
 const bainiao = createBainiaoClient();
 const repository = createWorldRepository(bainiao);
@@ -45,10 +45,10 @@ const enabledSettings = createPluginSettings();
 const buildRevision = new URL(import.meta.url).searchParams.get('rev');
 const dependencies = {
   diagnostics:createDevelopmentDiagnostics({version:buildRevision?`${version}+${buildRevision}`:version}),
-  directory: reader, repository, publicMessages: createPublicMessageRepository(bainiao), story: createStoryInputReader(), history: createStoryHistoryReader(), readiness:createQQJReadinessReader(), config,
+  qqj, directory: qqj.people, repository, publicMessages: createPublicMessageRepository(bainiao), story: createStoryInputReader(), history: createStoryHistoryReader(), readiness:createQQJReadinessReader(), config,
   createModelRequester,
   materials: materialReader,
-  worldSettings:createWorldSettingsReader(),
+  worldSettings:qqj.settings,
   advancer: { advance: advanceBatch },
 };
 const visible = ref(false);
@@ -87,7 +87,7 @@ function mountPanel() {
     fab.setVisible(enabledSettings.isEnabled(), preferences.value.fabShow);
   }
   const appearanceController = createAppearanceController({
-    host, settings: appearanceSettings, deferFont: true,
+    host, settings: appearanceSettings, deferFont: !enabledSettings.isEnabled(),
     onChange(value) {
       appearance.value = value;
       fab.setAppearance(value.apiPalette, value.scale);
@@ -121,15 +121,14 @@ function mountPanel() {
     container.style.removeProperty('display');
     if(visible.value)container.querySelector<HTMLButtonElement>('[aria-label="关闭百面相"]')?.focus({preventScroll:true});
   }, { once: true });
-  shadow.replaceChildren(container);
+  // Start both local stylesheets while the panel is closed.
+  shadow.replaceChildren(icons, stylesheet, container);
   const stopVisibilityWatch=watch(visible,open=>{
     fab.setPanelOpen(open);
-    if(!open)return;
-    if(!stylesheet.isConnected)shadow.prepend(icons,stylesheet);
-    appearanceController.loadFont();
+    appearanceController.setPanelOpen(open);
   },{flush:'sync'});
   createApp({
-    setup: () => () => h(App, { dependencies, materialReader, config, enabledSettings, appearance: appearance.value!, preferences: preferences.value, saveAppearance, destroyAppearance, syncFab, general, updates, renderMarkdown, visible: visible.value, onClose: closePanel }),
+    setup: () => () => h(App, { dependencies, materialReader, config, enabledSettings, appearance: appearance.value!, preferences: preferences.value, saveAppearance, destroyAppearance, syncFab, general, updates, renderMarkdown, visible: visible.value, onClose: closePanel, onBusy: fab.setBusy }),
   }).mount(container);
 }
 
@@ -172,7 +171,7 @@ async function initialize(tries = 0) {
     general=createGeneralSettings();
     const origin=globalThis.location.href;
     const [extensions,library]=await Promise.all([import(/* @vite-ignore */new URL('/scripts/extensions.js',origin).href),import(/* @vite-ignore */new URL('/lib.js',origin).href)]);
-    updates=createPluginUpdates({moduleUrl:import.meta.url,extensionTypes:()=>extensions.extensionTypes,noticePath:manifest.update_notice,headers:()=>jsonRequestHeaders(getHostContext()?.getRequestHeaders?.()??{})});
+    updates=createPluginUpdates({moduleUrl:import.meta.url,extensionTypes:()=>extensions.extensionTypes,noticePath,headers:()=>jsonRequestHeaders(getHostContext()?.getRequestHeaders?.()??{})});
     renderMarkdown=value=>library.DOMPurify.sanitize(new library.showdown.Converter().makeHtml(value),{FORBID_TAGS:['img','iframe','object','embed','style','form'],FORBID_ATTR:['style']});
     mountPanel();
     installMenuItem();

@@ -1,5 +1,5 @@
 import type { PeopleDirectoryRead, PeopleDirectoryReader } from '../application/contracts';
-import type { SourcePerson } from '../domain/source-people';
+import { hasNonPersonIdentity,type SourcePerson } from '../domain/source-people';
 import { encodeQQJPersonId } from './qqj-person-id';
 import {PROFILE_GROUPS,projectQQJProfile} from './qqj-profile';
 
@@ -62,7 +62,7 @@ function failureMessage(value: unknown, fallback: string): string {
   return message ? `${fallback}：${message}` : fallback;
 }
 
-export function createQQJPeopleReader({ getGlobals = () => globalThis as typeof globalThis & { qqj_v3_public_bridge_v1?: unknown } } = {}): PeopleDirectoryReader {
+export function createQQJPeopleReader({ getGlobals = () => globalThis as { qqj_v3_public_bridge_v1?: unknown } } = {}): PeopleDirectoryReader {
   return {
     readPeople(): PeopleDirectoryRead {
       const bridge = record(getGlobals().qqj_v3_public_bridge_v1);
@@ -110,10 +110,13 @@ export function createQQJPeopleReader({ getGlobals = () => globalThis as typeof 
           id,
           qqjPersonId:id,
           displayName,
-          aliases: splitAliases(item?.aliases),
+          // A profile may add a translation or a title to the directory's original name.
+          aliases: [...new Set([...splitAliases(item?.aliases),text(item?.entityDisplayName),text(item?.displayName)]
+            .filter(name=>name&&name!==displayName))],
           description: profileDescription(profile, displayName, item?.aliases, brief),
           profileMaterialProvided: profile !== null || Boolean(brief),
           ...(Array.isArray(profile?.manualFields)?{manualProfile:Object.fromEntries(profile.manualFields.map(field=>[String(field),text(profile?.[String(field)])]))}:{}),
+          ...([text(profile?.occupation),text(profile?.socialIdentity),briefText].some(hasNonPersonIdentity)?{nonPersonProfile:true as const}:{}),
           identityDescription: profileIdentity(profile) || brief || undefined,
           specialRole: text(item?.specialRole) || undefined,
           identitySummary: [['occupation','职业'],['socialIdentity','身份'],['organization','所属组织']].flatMap(([field,label])=>text(profile?.[field])?[`${label}：${text(profile?.[field])}`]:[]).join('\n')||undefined,

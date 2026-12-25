@@ -1,4 +1,4 @@
-import {storyMinutes} from '../host/story-clock';
+import {isStoryClock,storyClockFrame} from '../host/story-clock';
 
 export const EMOTION_KEYS=['affinity','satisfaction','excitement','relaxation','anticipation','worry','fear','disappointment','sadness','dissatisfaction','aversion'] as const;
 export type EmotionKey=typeof EMOTION_KEYS[number];
@@ -34,13 +34,14 @@ export function normalizeEmotionValues(value:unknown):EmotionValues|undefined {
 export function readEmotion(value:unknown):EmotionState|undefined {
  const row=object(value),values=normalizeEmotionValues(row?.values);if(!row||!values)return undefined;
  const ongoingBasis=row.ongoing===true&&typeof row.ongoingBasis==='string'&&row.ongoingBasis.trim()?row.ongoingBasis:undefined;
- return {values,...(['easing','changed'].includes(row.trend as string)?{trend:row.trend as 'easing'|'changed'}:{}),...(typeof row.publicBasis==='string'&&row.publicBasis.trim()?{publicBasis:row.publicBasis.trim()}:{}),severity:row.severity==='major'?'major':'ordinary',ongoing:Boolean(ongoingBasis),...(ongoingBasis?{ongoingBasis}:{}),...(storyMinutes(row.clock)!==null?{clock:row.clock as string}:{}),throughSeq:Number.isInteger(row.throughSeq)?row.throughSeq as number:null,stimulusRefs:Array.isArray(row.stimulusRefs)?row.stimulusRefs.filter((ref):ref is string=>typeof ref==='string'):[]};
+ return {values,...(['easing','changed'].includes(row.trend as string)?{trend:row.trend as 'easing'|'changed'}:{}),...(typeof row.publicBasis==='string'&&row.publicBasis.trim()?{publicBasis:row.publicBasis.trim()}:{}),severity:row.severity==='major'?'major':'ordinary',ongoing:Boolean(ongoingBasis),...(ongoingBasis?{ongoingBasis}:{}),...(isStoryClock(row.clock)?{clock:row.clock as string}:{}),throughSeq:Number.isInteger(row.throughSeq)?row.throughSeq as number:null,stimulusRefs:Array.isArray(row.stimulusRefs)?row.stimulusRefs.filter((ref):ref is string=>typeof ref==='string'):[]};
 }
 export function advanceEmotion(value:unknown,clock:string|null|undefined):EmotionState|undefined {
  const old=readEmotion(value);if(!old)return undefined;
- const from=storyMinutes(old.clock),to=storyMinutes(clock);
+ const {minutes}=storyClockFrame(clock);
+ const from=minutes(old.clock),to=minutes(clock);
  if(to===null)return old;
- if(from===null)return {...old,clock:clock!};
+ if(from===null)return readEmotion({...old,clock:clock!});
  if(to<=from)return old;
  const values={...old.values};
  for(const key of EMOTION_KEYS){if(key==='affinity')continue;const strength=values[key];if(strength===undefined)continue;
@@ -48,14 +49,18 @@ export function advanceEmotion(value:unknown,clock:string|null|undefined):Emotio
   const floor=key==='worry'&&old.ongoing?Math.min(strength,EMOTION_RULES.worryFloor):0;
   values[key]=Math.max(floor,strength*2**(-(to-from)/halfLife));
  }
- return {...old,values,clock:clock!,...(EMOTION_KEYS.some(key=>(values[key]??0)<(old.values[key]??0))?{trend:'easing' as const}:{})};
+ return readEmotion({...old,values,clock:clock!,...(EMOTION_KEYS.some(key=>(values[key]??0)<(old.values[key]??0))?{trend:'easing'}:{})});
 }
 export function updateEmotion(oldValue:unknown,assessment:unknown,context:{clock:string|null;throughSeq:number|null;refs:string[];newChange:boolean;majorAllowed:boolean;ongoingBasis?:string;affinityAllowed?:boolean}):EmotionState|undefined {
  const old=advanceEmotion(oldValue,context.clock),row=object(assessment),requested=normalizeEmotionValues(row?.values);
  if(!row||!requested||row.visibility!==undefined&&row.visibility!=='public')return old;
- if(old&&old.throughSeq!==null&&context.throughSeq!==null&&context.throughSeq<=old.throughSeq)return old;
+ // Hearing commits after taste. A continuation of the same floor can bring a new witnessed event.
+ const sameFloor=old?.throughSeq!=null&&context.throughSeq===old.throughSeq;
+ const newEvent=context.newChange&&context.refs.some(ref=>ref.startsWith('event:')&&!old?.stimulusRefs.includes(ref));
+ if(old&&old.throughSeq!==null&&context.throughSeq!==null&&(context.throughSeq<old.throughSeq||sameFloor&&!newEvent))return old;
  const fresh=context.newChange&&context.refs.some(ref=>!old?.stimulusRefs.includes(ref));
- const from=storyMinutes(readEmotion(oldValue)?.clock),to=storyMinutes(context.clock);
+ const {minutes}=storyClockFrame(context.clock);
+ const from=minutes(old?.clock),to=minutes(context.clock);
  const elapsed=from!==null&&to!==null&&to>from;
  if(old&&!fresh&&!elapsed)return old;
  const major=row.change==='major'&&fresh&&context.majorAllowed;
@@ -71,8 +76,8 @@ export function updateEmotion(oldValue:unknown,assessment:unknown,context:{clock
  const previousNegative=Math.max(0,...[...negative].map(key=>old?.values[key]??0)),nextNegative=Math.max(0,...[...negative].map(key=>values[key]??0));
  const trend=old&&nextNegative<previousNegative?'easing':old&&EMOTION_KEYS.some(key=>values[key]!==old.values[key])?'changed':old?.trend;
  const ongoingBasis=fresh&&row.ongoing===false?undefined:fresh&&row.ongoing===true&&context.ongoingBasis?context.ongoingBasis:old?.ongoingBasis;
- const previousClock=storyMinutes(old?.clock),nextClock=storyMinutes(context.clock);
- return {values,...(trend?{trend}:{}),...(typeof row.publicBasis==='string'&&row.publicBasis.trim()?{publicBasis:row.publicBasis.trim()}:old?.publicBasis?{publicBasis:old.publicBasis}:{}),severity:major?'major':old?.severity??'ordinary',ongoing:Boolean(ongoingBasis),...(ongoingBasis?{ongoingBasis}:{}),...(nextClock!==null&&(previousClock===null||nextClock>=previousClock)?{clock:context.clock!}:old?.clock?{clock:old.clock}:{}),throughSeq:context.throughSeq,stimulusRefs:fresh?[...new Set(context.refs)].sort():old?.stimulusRefs??[]};
+ const previousClock=from,nextClock=to;
+ return {values,...(trend?{trend}:{}),...(typeof row.publicBasis==='string'&&row.publicBasis.trim()?{publicBasis:row.publicBasis.trim()}:old?.publicBasis?{publicBasis:old.publicBasis}:{}),severity:major?'major':old?.severity??'ordinary',ongoing:Boolean(ongoingBasis),...(ongoingBasis?{ongoingBasis}:{}),...(nextClock!==null&&(previousClock===null||nextClock>=previousClock)?{clock:context.clock!}:old?.clock?{clock:old.clock}:{}),throughSeq:context.throughSeq,stimulusRefs:fresh?[...new Set(sameFloor?[...old.stimulusRefs,...context.refs]:context.refs)].sort():old?.stimulusRefs??[]};
 }
 /** Multiple winds combine by component maxima: duplicate rows cannot amplify a circle. */
 export function combineEmotions(rows:unknown[]):EmotionValues|undefined {

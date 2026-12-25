@@ -11,11 +11,15 @@ export interface NpcWorldState {
   scopeId: string;
   storyTime: StoryTime | null;
   processedThroughSeq: number | null;
+  /** Last consumed assistant text fingerprint, including same-message continuations. */
+  consumedText?:{seq:number;length:number;fingerprint:string};
+  life?:import('../simulation/life-turn').LifeState;
   /** Sequence at which this version's current-time activity pass last succeeded. */
   currentTimeStartedThroughSeq?: number;
   /** Saved hearing cutoff and its changed activity summaries, independent of other modules. */
   lastHearingWindow?: WorldSnapshot['lastHearingWindow'];
   publicMessageIndex?:PublicMessageRef[];
+  publicTurns?:WorldSnapshot['publicTurns'];
   automaticDevelopmentEnabled?: boolean;
   /** A construction anchor is current author context, not development across the preceding gap. */
   worldBaseline?: { throughSeq: number; windowId: string; needsCurrentDevelopment: boolean };
@@ -91,6 +95,6 @@ export function projectWorldState(scopeId: string, people: WorldSnapshot['people
   for(const row of effectiveFoundation?.relations??[]){const edge={fromPersonId:row.fromPersonId,toPersonId:row.toPersonId,fromRole:row.fromRole,toRole:row.toRole,directed:row.directed};const index=profileRelations.findIndex(previous=>previous.directed===edge.directed&&(previous.fromPersonId===edge.fromPersonId&&previous.toPersonId===edge.toPersonId&&previous.fromRole===edge.fromRole&&previous.toRole===edge.toRole||!edge.directed&&previous.fromPersonId===edge.toPersonId&&previous.toPersonId===edge.fromPersonId&&previous.fromRole===edge.toRole&&previous.toRole===edge.fromRole));if(index>=0)profileRelations.splice(index,1);if(!row.endedWindowId)profileRelations.push(edge);}
   const lastHearingWindow=savedHearingWindow(state);
   const publicMessageIndex=publicMessageRefs(state.publicMessageIndex);
-  return { id: scopeId, storyTime: state.storyTime, people: projectedPeople, developmentOnstagePersonIds:state.developmentOnstagePersonIds, activities: state.activities, events: state.events, knowledge: state.knowledge, simulationRanges: state.simulationRanges, ...(lastHearingWindow?{lastHearingWindow}:{}), ...(publicMessageIndex.length?{publicMessageIndex}:{}), atmospheres:effectiveAtmospheres(state),profileRelations,foundation:state.foundation };
+  return { id: scopeId,publicTurns:state.publicTurns,processedThroughSeq:state.processedThroughSeq, storyTime: state.storyTime, people: projectedPeople, developmentOnstagePersonIds:state.developmentOnstagePersonIds, activities: state.activities, events: state.events, knowledge: state.knowledge, simulationRanges: state.simulationRanges, ...(lastHearingWindow?{lastHearingWindow}:{}), ...(publicMessageIndex.length?{publicMessageIndex}:{}), atmospheres:effectiveAtmospheres(state),profileRelations,foundation:state.foundation };
 }
 

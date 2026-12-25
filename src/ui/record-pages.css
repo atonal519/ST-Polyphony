@@ -202,6 +202,15 @@
   line-height: 1.4;
   white-space: nowrap;
 }
+.bmx-hearing-floor {
+  flex: none;
+  margin-inline-end: auto;
+  font-size: calc(12px * var(--qqj-ui-fixed-scale, 1));
+  font-variant-numeric: tabular-nums;
+  color: var(--bmx-hearing-past);
+}
+.bmx-hearing-footer .bmx-task-status[data-status=experience] { color: #58447d; background: #eee9ff; }
+:host([data-bmx-theme="night"]) .bmx-hearing-footer .bmx-task-status[data-status=experience] { color: #e2daff; background: #4a4162; }
 .bmx-hearing-footer .bmx-task-status[data-status=planned] { color: #214976; background: #deebfa; }
 .bmx-hearing-footer .bmx-task-status[data-status=active] { color: #185951; background: #d7f2ea; }
 .bmx-hearing-footer .bmx-task-status[data-status=waiting] { color: #753f1f; background: #f7e6d4; }

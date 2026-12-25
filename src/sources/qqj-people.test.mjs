@@ -124,3 +124,25 @@ test('structured display and classification sources come from the same public pr
  const {bridge,calls}=bridgeFor(readySnapshot('chat',[item('p','River',{profile})]));const p=createQQJPeopleReader({getGlobals:()=>({qqj_v3_public_bridge_v1:bridge})}).readPeople().people[0];
  assert.equal(calls.snapshot,1);assert.equal(p.identitySummary,'职业：教师\n身份：志愿者\n所属组织：学校');assert.equal(p.presentationSource.relations,profile.identityRelations);assert.match(p.presentationSource.personality,/温和而敏感/);assert.doesNotMatch(p.presentationSource.personality,/教师|志愿者|学生/);assert.equal('profileDetails' in p,false);assert.doesNotMatch(p.description,/长年住在海边/);assert.match(p.description,/Ash是River的学生/);
 });
+
+test('explicit non-person identity comes from the subject, not an affiliation, name or superseded brief',()=>{
+ const rows=[item('org','商馆',{profile:{socialIdentity:'商贸机构（非人物）'}}),
+  item('clerk','商馆',{profile:{occupation:'管事',organization:'商馆（非人物）'}}),
+  {...item('place','巷口'),identityBrief:'地点'},
+  {...item('corrected','巷口',{profile:{occupation:'船夫'}}),identityBrief:'地点'}];
+ const {bridge}=bridgeFor(readySnapshot('chat',rows));
+ const result=createQQJPeopleReader({getGlobals:()=>({qqj_v3_public_bridge_v1:bridge})}).readPeople();
+ assert.deepEqual(result.people.map(p=>!!p.nonPersonProfile),[true,false,true,false]);
+});
+
+test('the original public entity name remains available for exact scene matching after a profile renames it',async()=>{
+ const {bridge}=bridgeFor(readySnapshot('chat',[
+  {...item('moth','白蛾（Moth）',{profile:{name:'白蛾（Moth）'},aliases:['守望者']}),entityDisplayName:'白蛾'}]));
+ const {people}=createQQJPeopleReader({getGlobals:()=>({qqj_v3_public_bridge_v1:bridge})}).readPeople();
+ const {sceneRoster}=await server.ssrLoadModule('/src/application/contracts.ts');
+ const {sceneCast}=await server.ssrLoadModule('/src/simulation/stage-boundary.ts');
+ const story={turns:[{seq:33,isUser:false,[sceneRoster]:['白蛾']}]};
+ assert.deepEqual(people[0].aliases,['守望者','白蛾']);
+ assert.deepEqual(sceneCast(story,people),[{seq:33,personIds:[people[0].id]}]);
+ assert.deepEqual(sceneCast(story,[...people,{...people[0],id:'another'}]),[]);
+});

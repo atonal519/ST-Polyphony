@@ -87,3 +87,48 @@ test('display hints do not feed the story and unrequested classifications cannot
 });
 
 test('diagnostics distinguish background-only changes from accepted circles and keep rejection reasons',async()=>{const {generateAtmosphere}=await server.ssrLoadModule('/src/simulation/atmosphere.ts');const events=[];const result=await generateAtmosphere({people,state:state(),story,initial:true,prepared:{materials:[],currentClock:null},diagnostic:{id:'offline',record(stage,details){events.push({stage,details});},protect(){}},dependencies:{model:{request:async()=>({stages:[{...stage,sourceSeqs:[999]}],atmosphereUpdates:[{...row,assertedPersonIds:['p'],stageKey:'now'}],quietReason:'背景未变'})}}});assert.equal(result.changedAtmospheres,0);const applied=events.find(e=>e.stage==='applied').details;assert.equal(applied.changedAtmospheres,0);assert.equal(applied.backgroundChanged,true);assert.equal(applied.atmosphereRejections[0].reason,'boundary');});
+
+async function quietRound(snapshot,request,extra={}){
+ const {generateAtmosphere}=await server.ssrLoadModule('/src/simulation/atmosphere.ts');
+ return generateAtmosphere({people,state:snapshot,initial:false,
+  story:{...story,turns:[{...story.turns[0],text:''}]},publicStages:[stage],
+  prepared:{materials:[],currentClock:'2027-03-20T10:00'},dependencies:{model:{request}},...extra});
+}
+test('without public evidence the local pass preserves manual values, stages and long-term affinity, decays once and needs no model',async()=>{
+ const before=state(),emotion={values:{affinity:80,worry:40},clock:before.storyTime.text,throughSeq:1,severity:'ordinary',ongoing:false,stimulusRefs:[]};
+ const wind={id:'wind',circleRef:row.circleRef,title:'旧风向',description:'大伙正为备货发愁。',personIds:['p','q'],basisEventIds:[],sources:[],emotion};
+ before.developmentAtmospheres=[wind,{...wind,id:'manual',sources:[{kind:'manual',id:'m',label:'人工'}]}];
+ const no=()=>assert.fail('unexpected model call');
+ const first=await quietRound(before,no);
+ assert.equal(first.changed,true);
+ assert.deepEqual(first.state.developmentAtmospheres[0].emotion.values,{affinity:80,worry:20});
+ assert.deepEqual(first.state.developmentAtmospheres[1].emotion,emotion);
+ assert.deepEqual(first.stages.map(s=>s.key),['now']);
+ const again=await quietRound(first.state,no);
+ assert.equal(again.changedAtmospheres,0);
+ assert.deepEqual(again.state.developmentAtmospheres,first.state.developmentAtmospheres);
+});
+test('a late public encounter can affect a circle without a new public story; corrected, used and private cues stay quiet',async()=>{
+ const s=state(),id='hearing';
+ const point={id:'p0',text:s.storyTime.text,sourceSeqs:[1]};
+ s.lastHearingWindow={id};s.simulationRanges=[{id,kind:'current',throughSeq:1,from:point,to:point}];
+ s.events=[{...event,simulationWindowId:id,publicCue:event.description}];
+ let calls=0;
+ const request=async({input})=>{
+   calls++;
+   assert.deepEqual(input.changes.story,[]);
+   assert.deepEqual(input.changes.sourceContract.storySeqs,[]);
+   assert.equal(input.background.events[0].description,event.description);
+   return {atmosphereUpdates:[{key:'new',circleRef:row.circleRef,personIds:['p','q'],change:{...row,emotion:{
+    values:{satisfaction:32},visibility:'public',change:'minor',publicBasis:'订货确认'}}}]};
+ };
+ const result=await quietRound(s,request);
+ assert.equal(calls,1);
+ assert.equal(result.state.developmentAtmospheres[0]?.emotion?.values.satisfaction,32,JSON.stringify(result.rejections));
+ assert.ok(result.state.developmentAtmospheres[0].emotion.stimulusRefs.includes('event:old'));
+ const no=()=>assert.fail('private, obsolete, already used or corrected event');
+ await quietRound(result.state,no);
+ await quietRound({...s,lastHearingWindow:{id:'later'}},no);
+ await quietRound(s,no,{review:{calibration:{eventCorrections:[{eventId:'old'}]}}});
+ await quietRound({...s,events:[{...s.events[0],visibility:'private'}]},no);
+});

@@ -1,3 +1,4 @@
+import {appointments,scene} from './flow-fixture.mjs';
 import '../../scripts/source-loader.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,10 +19,10 @@ function fixture({answer,finish='stop',state,people=[person()],emptyStory=false,
  const client=createModelClient({getHeaders:()=>({}),getProcessingPrompt:()=>'',fetchImpl:async(_url,init)=>{
   const payload=JSON.parse(init.body),input=JSON.parse(payload.messages[1].content),system=payload.messages[0].content;
   const construction=system.includes('本次必须返回foundation。');calls.push({input,system,profile:{model:payload.model,url:payload.reverse_proxy,key:payload.proxy_password},construction});
-  const content=construction?(typeof answer==='function'?answer(input):answer??{foundation:{people:[{id:'P1',identity:'渡船售票员',interests:'棋类',sourceIds:[]}],groups:[],relations:[],context:[{text:environment,sourceIds:[source]}]}}):{activities:[],events:[],knowledge:[],atmosphereUpdates:[],quietReason:'等待渡船',stages:[]};
+  const content=system.includes('正文校对员')?scene(input):construction?(typeof answer==='function'?answer(input):answer??{foundation:{people:[{id:'P1',identity:'渡船售票员',interests:'棋类',sourceIds:[]}],groups:[],relations:[],context:[{text:environment,sourceIds:[source]}]}}):{activities:[],events:[],knowledge:[],atmosphereUpdates:[],quietReason:'等待渡船',stages:[]};
   return new Response(JSON.stringify({choices:[{finish_reason:construction?finish:'stop',message:{content:typeof content==='string'?content:JSON.stringify(content)}}]}));
  }});
- function app(){const result=createPeopleWorld({directory:{readPeople:()=>({status:people.length?'ready':'empty',scopeId:'scope',people:structuredClone(people),message:''})},repository:repo,
+ function app(){const result=createPeopleWorld({qqj:appointments(()=>[qid]),directory:{readPeople:()=>({status:people.length?'ready':'empty',scopeId:'scope',people:structuredClone(people),message:''})},repository:repo,
   history:{readStoryHistory({fromSeq=1}){const end=emptyStory?null:through;return{status:end===null||fromSeq>end?'empty':'ready',throughSeq:end,latestAiSeq:through+1,turns:end===null||fromSeq>end?[]:[{seq:end,isUser:false,text:'已过午后，海风平稳。'}],source:{kind:'chat',id:'scope'},message:''};}},story:{readStoryInput(){throw Error('legacy');}},
   worldSettings:{async read(){bookReads++;return settingsReader?settingsReader.read():{characterDescription:'',books:[{name:'本书',entries:[{id:'1',content:'渡船售票员甲爱下棋。'+environment}]}],partial:false};}},
   materials:{async readForQuestion(){materialReads++;return{status:'empty',message:'',materials:[],routerText:'',coverage:{partial:false}};}},
@@ -31,18 +32,18 @@ function fixture({answer,finish='stop',state,people=[person()],emptyStory=false,
 test('construction → repository → cold controller → taste/hearing wire keeps environment and aggregate short fields once',async()=>{
  const f=fixture();await f.app.refresh();await f.app.constructWorld();assert.equal(f.app.developmentView.value.error,'');assert.equal(f.calls.length,1);
  assert.equal(f.state.foundation.context[0].text,environment);assert.equal(f.state.foundation.people[0].interests,'棋类');assert.equal(f.state.processedThroughSeq,null);
- const app=f.cold();await app.refresh();await app.startDevelopment();assert.equal(app.developmentView.value.error,'');assert.equal(f.calls.length,3);
+ const app=f.cold();await app.refresh();await app.startDevelopment();assert.equal(app.developmentView.value.error,'');assert.equal(f.calls.length,4);
  for(const call of f.calls.slice(1)){
-  const data=call.input.background??call.input;assert.equal(data.foundation.context[0].text,environment);assert.equal(data.foundation.people[0].interests,'棋类');
-  assert.doesNotMatch(data.people[0].description,/棋类|渡船售票员/);assert.match(data.people[0].description,/公开参考/);
+  const data=call.input.background??call.input;assert.equal(data.foundation,undefined);assert.ok(!JSON.stringify(data).includes(environment));
+  if(data.direct)assert.equal(data.people[0].interests,'棋类');
  }
- assert.deepEqual(f.calls.map(call=>call.profile),[sentProfile('primary',1),sentProfile('secondary',2),sentProfile('primary',3)]);
- assert.equal(f.bookReads,1);f.next();await app.startDevelopment();assert.equal(f.calls.length,5);assert.equal(f.bookReads,1);
+ assert.deepEqual(f.calls.map(call=>call.profile),[sentProfile('primary',1),sentProfile('secondary',2),sentProfile('secondary',3),sentProfile('primary',4)]);
+ assert.equal(f.bookReads,1);f.next();await app.startDevelopment();assert.equal(f.calls.length,7);assert.equal(f.bookReads,1);
 });
 test('first flow prepares public materials once before construction and reuses them for taste/hearing',async()=>{
- const f=fixture();await f.app.refresh();await f.app.startDevelopment();assert.equal(f.app.developmentView.value.error,'');assert.equal(f.calls.length,3);
- assert.deepEqual(f.calls.map(call=>call.profile),[sentProfile('primary',1),sentProfile('secondary',2),sentProfile('primary',3)]);
- assert.equal(f.app.developmentView.value.modelCalls,3);
+ const f=fixture();await f.app.refresh();await f.app.startDevelopment();assert.equal(f.app.developmentView.value.error,'');assert.equal(f.calls.length,4);
+ assert.deepEqual(f.calls.map(call=>call.profile),[sentProfile('primary',1),sentProfile('secondary',2),sentProfile('secondary',3),sentProfile('primary',4)]);
+ assert.equal(f.app.developmentView.value.modelCalls,4);
  assert.ok(f.calls[0].input.materials.length>0);assert.equal(f.materialReads,1);assert.equal(f.bookReads,1);assert.equal(f.state.automaticDevelopmentEnabled,true);
  assert.doesNotMatch(f.calls[0].system,/atmosphereUpdates每条给|activities:\[/);
 });
@@ -59,7 +60,7 @@ test('partial people, new keys, useful group with a bad member and bad optional 
 test('explicit manual clears protect identity, disposition and interests without losing other accepted short fields',async()=>{
  const p={...person(),identityDescription:'',manualProfile:{occupation:'',personality:'',likes:''},presentationSource:{personality:'',relations:''}};
  const f=fixture({people:[p],answer:{foundation:{people:[{id:'P1',identity:'旧职业',disposition:'旧性格',interests:'旧兴趣',motivations:'长期关切',life:'轮班',sourceIds:[]}],groups:[],relations:[]}}});
- await f.app.refresh();await f.app.startDevelopment();assert.equal(f.app.developmentView.value.error,'');for(const call of f.calls.slice(1)){const data=call.input.background??call.input;const row=data.foundation.people[0];assert.equal(row.identity,'');assert.equal(row.disposition,'');assert.equal(row.interests,'');assert.equal(row.motivations,'长期关切');assert.equal(row.life,'轮班');assert.doesNotMatch(JSON.stringify(data),/旧职业|旧性格|旧兴趣/);}
+ await f.app.refresh();await f.app.startDevelopment();assert.equal(f.app.developmentView.value.error,'');for(const call of f.calls.slice(-1)){const data=call.input.background??call.input;const row=data.people[0];assert.equal(row.identity,'');assert.equal(row.personality??'','');assert.equal(row.interests,'');assert.equal(row.motivations,'长期关切');assert.equal(row.life,'轮班');assert.doesNotMatch(JSON.stringify(data),/旧职业|旧性格|旧兴趣/);}
 });
 test('context event basis selects its dependency closure and historical projection excludes future text',()=>{
  const fields={throughSeq:2,windowId:'w2',people:[],groups:[],relations:[],context:[{id:'early',text:'旧环境已改',sources:[],basisEventIds:['origin'],establishedWindowId:'w1',currentStateWindowId:'w2'},{id:'future',text:'未来环境',sources:[],establishedWindowId:'w2',currentStateWindowId:'w2'}]};
@@ -92,7 +93,7 @@ test('length success is construction-only; HTTP error, empty and cancellation pr
  for(const [status,body,code]of [[401,{error:{message:'denied'}},'http_error'],[200,{choices:[{finish_reason:'length',message:{content:''}}]},'empty_response']]){let count=0;const client=createModelClient({getProcessingPrompt:()=>'',fetchImpl:async()=>{count++;return new Response(JSON.stringify(body),{status});}});await assert.rejects(createModelRequester({primary:profile,secondary:profile},client).request({task:'world-construction',instructions:'',input:{}}),error=>error.code===code);assert.equal(count,1);}
  const abort=new AbortController();abort.abort();let count=0;const client=createModelClient({fetchImpl:async()=>{count++;throw Error('never');}});await assert.rejects(createModelRequester({primary:profile,secondary:profile},client).request({task:'world-construction',instructions:'',input:{},signal:abort.signal}));assert.equal(count,0);
 });
-test('saved construction candidate retries save with no repeated model or material preparation',async()=>{const f=fixture({failSave:true});await f.app.refresh();await f.app.startDevelopment();assert.equal(f.calls.length,1);assert.equal(f.app.developmentView.value.canSave,true);await f.app.saveDevelopment();assert.equal(f.app.developmentView.value.error,'');assert.equal(f.calls.length,3);assert.equal(f.materialReads,1);assert.equal(f.state.foundation.context[0].text,environment);});
+test('saved construction candidate retries save with no repeated model or material preparation',async()=>{const f=fixture({failSave:true});await f.app.refresh();await f.app.startDevelopment();assert.equal(f.calls.length,1);assert.equal(f.app.developmentView.value.canSave,true);await f.app.saveDevelopment();assert.equal(f.app.developmentView.value.error,'');assert.equal(f.calls.length,4);assert.equal(f.materialReads,1);assert.equal(f.state.foundation.context[0].text,environment);});
 test('embedded-only full conditions and long prose enter the actual construction request',async()=>{
  const content='文'.repeat(147823)+'{{char}} <%= value %>';
  const settingsReader=createWorldSettingsReader({getContext:()=>({extensionSettings:{},characterId:0,characters:[{data:{character_book:{name:'内嵌',entries:[{id:7,enabled:true,content,keys:['船'],secondary_keys:['风'],selective:true,extensions:{selectiveLogic:1,useProbability:true,probability:30}},{id:8,enabled:false,content:'禁用'}]}}}]})});
@@ -104,7 +105,7 @@ test('external primary wins; excluded books never load; failed external never fa
 });
 test('old schema1 foundation without context refreshes with zero calls and next flow remains two requests',async()=>{
  const state={...createEmptyState('scope'),processedThroughSeq:1,automaticDevelopmentEnabled:true,foundation:{throughSeq:1,windowId:'old',people:[{id:qid,name:'甲',aliases:[],identity:'船员',motivations:'',disposition:'',interests:'',life:'',sources:[{kind:'world-book',id:source,label:'本书'}],establishedWindowId:'old',currentStateWindowId:'old'}],groups:[],relations:[]}};
- const f=fixture({state});await f.app.refresh();assert.equal(f.calls.length,0);assert.equal(f.bookReads,0);assert.equal(f.state.foundation.context,undefined);await f.app.startDevelopment();assert.equal(f.app.developmentView.value.error,'');assert.equal(f.calls.length,2);assert.equal(f.bookReads,0);assert.ok(f.calls.every(call=>!call.construction));
+ const f=fixture({state});await f.app.refresh();assert.equal(f.calls.length,0);assert.equal(f.bookReads,0);assert.equal(f.state.foundation.context,undefined);await f.app.startDevelopment();assert.equal(f.app.developmentView.value.error,'');assert.equal(f.calls.length,3);assert.equal(f.bookReads,0);assert.ok(f.calls.every(call=>!call.construction));
 });
 test('useful group prose and a one-sided explicit relation survive missing optional fields; broken explicit IDs never become new people',async()=>{
  const f=fixture({answer:{foundation:{people:[{id:'P1',identity:'船员'},{id:null,key:'BAD',name:'坏身份',identity:'不得建'},{key:'N1',name:'乙',identity:'同事'}],groups:[{key:'G',name:'渡船团队',description:'共同排班与交接'}],relations:[{key:'R',fromPersonId:'P1',toPersonId:'N1',fromRole:'师傅'}]}}});
@@ -120,13 +121,13 @@ test('reconstruction with no useful result preserves existing clock, permission,
  const unchanged=fixture({state:structuredClone(state),answer:{foundation:{people:[],groups:[],relations:[],context:[]},quietReason:'既有基础不变'}});await unchanged.app.refresh();await unchanged.app.constructWorld();assert.equal(unchanged.app.developmentView.value.error,'');for(const key of ['foundation','processedThroughSeq','automaticDevelopmentEnabled','storyTime','developmentOnstagePersonIds','events','knowledge','activities'])assert.deepEqual(unchanged.state[key],state[key]);
 });
 test('accepted construction using exact public profile sources remains short foundation in later wire',async()=>{
- const f=fixture({answer:{foundation:{people:[{id:'P1',identity:'船员',interests:'棋类',sourceIds:[qid]}],groups:[],relations:[]}}});await f.app.refresh();await f.app.startDevelopment();assert.equal(f.app.developmentView.value.error,'');for(const call of f.calls.slice(1)){const data=call.input.background??call.input;assert.equal(data.foundation.people[0].interests,'棋类');assert.doesNotMatch(data.people[0].description,/棋类/);}
+ const f=fixture({answer:{foundation:{people:[{id:'P1',identity:'船员',interests:'棋类',sourceIds:[qid]}],groups:[],relations:[]}}});await f.app.refresh();await f.app.startDevelopment();assert.equal(f.app.developmentView.value.error,'');for(const call of f.calls.slice(-1)){const data=call.input.background??call.input;assert.equal(data.people[0].interests,'棋类');assert.equal(data.foundation,undefined);}
 });
 test('cold optional context corruption stays local while valid environment and old foundation can flow',async()=>{
  const row={id:'c',text:environment,sources:[{kind:'world-book',id:source,label:'本书'}],establishedWindowId:'old',currentStateWindowId:'old'};
  for(const context of [{},[null,row],[{...row,id:'bad',sources:null},row]]){
   const state={...createEmptyState('scope'),processedThroughSeq:1,automaticDevelopmentEnabled:true,foundation:{throughSeq:1,windowId:'old',people:[],groups:[],relations:[],context}};
-  const f=fixture({state});await f.app.refresh();assert.equal(f.app.state.value.error,'');assert.equal(f.calls.length,0);await f.app.startDevelopment();assert.equal(f.app.developmentView.value.error,'');assert.equal(f.calls.length,2);if(Array.isArray(context))assert.ok(f.calls[0].input.background.foundation.context.some(item=>item.text===environment));
+  const f=fixture({state});await f.app.refresh();assert.equal(f.app.state.value.error,'');assert.equal(f.calls.length,0);await f.app.startDevelopment();assert.equal(f.app.developmentView.value.error,'');assert.equal(f.calls.length,3);if(Array.isArray(context))assert.ok(f.state.foundation.context.some(item=>item.text===environment));
  }
 });
 test('duplicate new person keys isolate ambiguous identities and edges while keeping unrelated content',async()=>{

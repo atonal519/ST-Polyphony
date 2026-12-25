@@ -338,6 +338,8 @@ export function createAppearanceController({ host, settings, documentRef = globa
 }) {
   let destroyed = false;
   let fontActive = !deferFont;
+  let holdFallback = false;
+  let fontUrl = '';
   let current: AppearanceState;
   const font = createAppearanceFont({ documentRef, fetchImpl, onChange: publishFont });
   const currentMode = () => settings.get().appearanceTheme;
@@ -347,7 +349,7 @@ export function createAppearanceController({ host, settings, documentRef = globa
   }
 
   function publishFont() {
-    if (destroyed || !current) return;
+    if (destroyed || !current || holdFallback) return;
     current = { ...current, family: font.getFamily() };
     applyFontFamily(current.family);
     onChange?.(current);
@@ -361,8 +363,12 @@ export function createAppearanceController({ host, settings, documentRef = globa
     const fixedScale = scale / DEFAULT_APPEARANCE_SCALE;
     host.style.setProperty('--qqj-ui-scale', String(scale));
     host.style.setProperty('--qqj-ui-fixed-scale', String(fixedScale));
-    if (fontActive) font.setUrl(appearanceFontCssUrl ?? '');
-    current = { ...value, scale, fixedScale, family: font.getFamily() };
+    if (fontUrl !== appearanceFontCssUrl) {
+      fontUrl = appearanceFontCssUrl ?? '';
+      holdFallback = false; // Explicit settings changes still preview immediately.
+    }
+    if (fontActive) font.setUrl(fontUrl);
+    current = { ...value, scale, fixedScale, family: holdFallback ? '' : font.getFamily() };
     applyFontFamily(current.family);
     onChange?.(current);
     return current;
@@ -375,12 +381,17 @@ export function createAppearanceController({ host, settings, documentRef = globa
   const onSystem = () => { if (currentMode() === 'auto' && !current.hasHostSignal) apply(); };
   media?.addEventListener?.('change', onSystem);
   apply();
-  function loadFont(){
-    if(destroyed||fontActive)return;
-    fontActive=true;
-    font.setUrl(settings.get().appearanceFontCssUrl??'');
+  function setPanelOpen(open:boolean){
+    if (destroyed) return;
+    if (open && !fontActive) {
+      fontActive = true;
+      font.setUrl(fontUrl);
+    }
+    // A slow first download must not reflow the text someone is already reading.
+    holdFallback = open && !!fontUrl && !font.getFamily();
+    if (!open && current.family !== font.getFamily()) publishFont();
   }
-  return { apply, loadFont, getState: () => current, destroy() {
+  return { apply, setPanelOpen, getState: () => current, destroy() {
     destroyed = true;
     observer?.disconnect();
     media?.removeEventListener?.('change', onSystem);

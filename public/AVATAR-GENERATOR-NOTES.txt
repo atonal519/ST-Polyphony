@@ -1,0 +1,4 @@
+Upstream: https://github.com/reindernijhoff/avatar-generator @ c7bd80a842e52d0a249a5d6260e82d07e798dc06.
+MIT, Copyright (c) 2025 Reinder Nijhoff; full LICENSE retained.
+Local modifications: optional six-expression Smile feature drawing (smile, grin, neutral, thoughtful, concerned, surprised) with compact eyes and mouth and no eyebrows, a bounded face offset that keeps the two colors visible, and independent seeded color stream. Plasma and core are unchanged.
+Interference: unchanged official three-file theme reused for a fixed blue window background; shared core and MIT retained.

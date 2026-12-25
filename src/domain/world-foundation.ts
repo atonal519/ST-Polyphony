@@ -5,7 +5,7 @@ export interface FoundationFields {identity:string;motivations:string;dispositio
 export interface FoundationPerson extends FoundationFields {id:string;name:string;aliases:string[];qqjPersonId?:string;specialRole?:string;sources:SourceRef[];basisEventIds?:string[];establishedWindowId:string;currentStateWindowId:string}
 export interface GroupMember {personId:string;role?:string;fromWindowId:string;toWindowId?:string}
 export interface TasteCircleSettings {manualTitle?:string;generatedTitle?:string;personIds?:string[];hidden?:true}
-export interface SocialGroup {id:string;name:string;description:string;members:GroupMember[];sources:SourceRef[];basisEventIds?:string[];establishedWindowId:string;currentStateWindowId:string;endedWindowId?:string;taste?:TasteCircleSettings}
+export interface SocialGroup {climate?:import('./circle-climate').Climate;signals?:import('./circle-climate').CircleSignal[];id:string;name:string;description:string;members:GroupMember[];sources:SourceRef[];basisEventIds?:string[];establishedWindowId:string;currentStateWindowId:string;endedWindowId?:string;taste?:TasteCircleSettings}
 export interface WorldRelation {id:string;fromPersonId:string;toPersonId:string;fromRole:string;toRole:string;directed:boolean;sources:SourceRef[];basisEventIds?:string[];establishedWindowId:string;endedWindowId?:string;taste?:TasteCircleSettings}
 export interface FoundationContext {id:string;text:string;sources:SourceRef[];basisEventIds?:string[];establishedWindowId:string;currentStateWindowId:string}
 export interface WorldFoundation {throughSeq:number;windowId:string;people:FoundationPerson[];groups:SocialGroup[];relations:WorldRelation[];context?:FoundationContext[]}
@@ -24,13 +24,14 @@ function currentFoundationFields(seed:FoundationPerson,person:CurrentProfile|und
 /** Legacy public summaries follow the live profile; accepted construction remains local, with manual clears first. */
 export function foundationForInput(foundation:WorldFoundation|undefined,people:Array<{id:string;name?:string;displayName?:string;aliases?:string[];description:string;identityDescription?:string;profileMaterialProvided?:boolean;presentationSource?:PresentationSource;manualProfile?:Record<string,string>}>):WorldFoundation|undefined {
  if(!foundation)return undefined;const live=new Map(people.map(person=>[person.id,person]));
- return {...foundation,people:foundation.people.map(seed=>{const person=live.get(seed.id);return {...seed,...currentFoundationFields(seed,person),name:person?.displayName??person?.name??seed.name,aliases:person?.aliases??seed.aliases,...(person?.profileMaterialProvided&&!hasAcceptedSource(seed)?{identity:person.identityDescription??'',motivations:'',disposition:person.presentationSource?.personality??'',interests:'',life:''}:{})};}),groups:foundation.groups,relations:foundation.relations};
+ return {...foundation,people:foundation.people.map(seed=>{const person=live.get(seed.id);return {...seed,...currentFoundationFields(seed,person),name:person?.displayName??person?.name??seed.name,aliases:person?.aliases??seed.aliases,...(person?.profileMaterialProvided&&!hasAcceptedSource(seed)?{identity:person.identityDescription??'',motivations:'',disposition:person.presentationSource?.personality??'',interests:'',life:''}:{})};}),groups:foundation.groups.map(({climate,signals,...group})=>group),relations:foundation.relations};
 }
 /** External profiles stay external; the world owns only its short foundation and explicit bindings. */
 export function mergeWorldPeople(live:SourcePerson[],state:{foundation?:WorldFoundation}):SourcePerson[] {
  const result=new Map(live.map(person=>[person.id,person]));
  for(const seed of state.foundation?.people??[]) {
   const previous=(seed.qqjPersonId?result.get(seed.qqjPersonId):undefined)??result.get(seed.id);
+  if(seed.id.startsWith('persona:')&&!previous)continue;
   if(seed.qqjPersonId&&seed.qqjPersonId!==seed.id)result.delete(seed.qqjPersonId);
   const owned=previous?.profileMaterialProvided===true;
   const selected=!owned||hasAcceptedSource(seed),fields=currentFoundationFields(seed,previous),short=foundationDescription(fields),manualIdentity=pinned(previous,identityFields);
@@ -48,7 +49,7 @@ export function mergeWorldPeople(live:SourcePerson[],state:{foundation?:WorldFou
 export function foundationAsOf(foundation:WorldFoundation|undefined,before:Set<string>):WorldFoundation|undefined {
  if(!foundation)return undefined;
  const people=foundation.people.map(person=>before.has(person.currentStateWindowId)?person:{...person,...Object.fromEntries(foundationFields.map(key=>[key,'']))}) as FoundationPerson[];
- const groups=foundation.groups.filter(group=>before.has(group.establishedWindowId)).map(group=>({...group,description:before.has(group.currentStateWindowId)?group.description:'',members:group.members.filter(member=>before.has(member.fromWindowId)).map(member=>({...member,...(member.toWindowId&&!before.has(member.toWindowId)?{toWindowId:undefined}:{})})),...(group.endedWindowId&&!before.has(group.endedWindowId)?{endedWindowId:undefined}:{})}));
+ const groups=foundation.groups.filter(group=>before.has(group.establishedWindowId)).map(({signals,climate,...group})=>({...group,description:before.has(group.currentStateWindowId)?group.description:'',members:group.members.filter(member=>before.has(member.fromWindowId)).map(member=>({...member,...(member.toWindowId&&!before.has(member.toWindowId)?{toWindowId:undefined}:{})})),...(group.endedWindowId&&!before.has(group.endedWindowId)?{endedWindowId:undefined}:{})}));
  const relations=foundation.relations.filter(row=>before.has(row.establishedWindowId)).map(row=>({...row,...(row.endedWindowId&&!before.has(row.endedWindowId)?{endedWindowId:undefined}:{})}));
  const context=foundation.context?.filter(row=>before.has(row.establishedWindowId)&&before.has(row.currentStateWindowId));
  return {...foundation,people,groups,relations,...(context?{context}:{})};

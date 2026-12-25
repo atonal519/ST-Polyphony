@@ -229,3 +229,29 @@ test('an explicitly truncated response is not accepted as a complete background 
  const client=createModelClient({fetchImpl:async()=>new Response(JSON.stringify({choices:[{finish_reason:'length',message:{content:'{"segments":[]}'}}]}))});
  await assert.rejects(client.generate(profile,[],65536),error=>error.code==='output_truncated');
 });
+
+test('Luker can collect a completed response after losing the WS stream without generating twice', async()=>{
+ const {receiveGeneration,completedReplay}=await server.ssrLoadModule('/src/models/luker-replay.ts');
+ const id='only-my-request';
+ const wire=JSON.stringify({choices:[{message:{content:'本人收到'}}]});
+ const frames=[{kind:'head',data:{status:200,headers:{'content-type':'application/json'}}},
+   {kind:'chunk',data:new TextEncoder().encode(wire)},{kind:'meta',data:{generation_id:id,status:'completed'}},{kind:'end',data:null}];
+ const job=JSON.parse(JSON.stringify({id,status:'completed',last_seq:4,events:frames.map((data,i)=>({seq:i+1,attempt:1,data}))}));
+ for(const other of [{...job,id:'other'},{...job,status:'running'},{...job,last_seq:5},{...job,events:job.events.slice(1)},
+   {...job,events:job.events.map(e=>e.seq===2?{...e,attempt:2}:e)}])assert.equal(completedReplay(other,id),undefined);
+ let requests=0,checks=0;
+ const fetchImpl=async(path,options)=>{
+   if(path.endsWith('/generate')){
+     requests++;assert.equal(options.headers.get('x-luker-request-id'),id);
+     return new Promise((_,reject)=>options.signal.addEventListener('abort',()=>reject(options.signal.reason)));
+   }
+   checks++;assert.equal(path,'/api/backends/chat-completions/jobs/events');assert.deepEqual(JSON.parse(options.body),{id,after_seq:0});
+   return Response.json(job);
+ };
+ const result=await receiveGeneration(fetchImpl,new Headers(),'{}',AbortSignal.timeout(1000),id,.01);
+ assert.equal(result.text,'本人收到');assert.equal(requests,1);assert.equal(checks,1);
+ const stop=new AbortController();
+ const cancelled=receiveGeneration(fetchImpl,new Headers(),'{}',stop.signal,id,1);
+ stop.abort();
+ await assert.rejects(cancelled,{name:'AbortError'});assert.equal(checks,1);
+});

@@ -50,7 +50,7 @@ async function mount({anchorTop=240,anotherRoster=false,viewportWidth=320,openEc
 test('ended lines are lazy and collapse into the 余音 disclosure without hiding current work',async()=>{
  const f=await mount({openEchoes:false});
  try{
-  assert.equal(f.echoes.textContent,'余音');
+  assert.equal(f.echoes.textContent,'余音 · 1');
   assert.equal(f.echoes.props['aria-expanded'],false);
   assert.ok(f.row('three'));
   assert.equal(f.row('four'),null);
@@ -204,4 +204,36 @@ test('one tap on another avatar stack switches the open roster',async()=>{
   assert.equal(next.props['aria-expanded'],true);
   assert.equal(f.stage.querySelectorAll('.bmx-hearing-participants-popup').length,1);
  }finally{f.host.cleanup();}
+});
+
+test('the live page shows the latest floor and experience, and a person link opens only the shelf containing that task',async()=>{
+ const host=createMemoryHost(),page=ref(null),chosen=[],previous=globalThis.CSS;
+ globalThis.CSS={escape:id=>id};
+ try{
+  const world={...state.world,simulationRanges:[{id:'saved',throughSeq:159},{id:'now',throughSeq:169}],lastHearingWindow:{id:'now'},
+   events:[...state.world.events,{...progress('e',null,'有人留下了便条'),participantIds:['p0'],simulationWindowId:'now'}]};
+  const {container}=await host.mount({render:()=>h(HearingPage,{ref:page,state:{...state,world},onPerson:id=>chosen.push(id)})});
+  const [pending,echoes]=container.querySelectorAll('.bmx-hearing-echoes-toggle');
+  assert.deepEqual([pending.textContent,echoes.textContent],['待续 · 3','余音 · 1']);
+  assert.equal(container.querySelectorAll('article').length,1);
+  assert.equal(container.querySelector('.bmx-task-status').textContent,'经历');
+  assert.equal(container.querySelector('.bmx-hearing-floor').textContent,'#168');
+  container.querySelector('.bmx-hearing-member').fire('click');
+  assert.deepEqual(chosen,['p0']);
+  await page.value.focusActivity('three');await settle();
+  assert.equal(pending.props['aria-expanded'],true);
+  assert.equal(echoes.props['aria-expanded'],false);
+  const row=container.querySelector('[data-result-id="three"]');
+  assert.equal(row.querySelector('.bmx-hearing-floor').textContent,'#158');
+  row.querySelector('.bmx-hearing-progress-toggle').fire('click');await settle();
+  assert.equal(row.querySelectorAll('.bmx-hearing-previous').length,2);
+  pending.fire('click');await settle();
+  assert.equal(container.querySelector('[data-result-id="three"]'),null);
+  await page.value.focusActivity('four');await settle();
+  assert.equal(echoes.props['aria-expanded'],true);
+  assert.equal(pending.props['aria-expanded'],false);
+ }finally{
+  if(previous===undefined)delete globalThis.CSS;else globalThis.CSS=previous;
+  host.cleanup();
+ }
 });

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {computed} from 'vue';
+import {hearingPosition} from './story-time';
 import type {ControllerState} from '../application/contracts';
 import type {DevelopmentView} from '../application/development';
 const props=defineProps<{state:ControllerState;development?:DevelopmentView;enabled?:boolean;compact?:boolean;actionTarget?:HTMLElement|null}>();
@@ -21,7 +22,8 @@ const flowStatus=computed(()=>{
     :view?.started?'自动流转已启用，等待新的稳定剧情。'
     :state.world.foundation?'世界已构建，请点击「百相流转」启用自动更新。'
     :'自动流转尚未启用，请点击「百相流转」开始。';
-  return{attention:false,message};
+  const position=!state.busy&&view?.started?hearingPosition(state.world):'';
+  return{attention:false,message:position?message+' '+position:message};
 });
 const emit=defineEmits<{construct:[];start:[];stop:[];save:[];reload:[]}>();
 </script>
@@ -34,11 +36,11 @@ const emit=defineEmits<{construct:[];start:[];stop:[];save:[];reload:[]}>();
       </template>
       <template v-else>
         <p v-if="development.modelCalls">本次请求：{{ development.modelCalls }} 次</p>
-        <button v-if="development.canSave" type="button" @click="emit('save')">重新保存</button>
+        <button v-if="development.canSave" :disabled="enabled === false" type="button" @click="emit('save')">重新保存</button>
         <button v-else-if="development.needsReload" type="button" @click="emit('reload')">重新读取</button>
         <template v-else>
           <div class="bmx-world-actions"><button type="button" :disabled="enabled === false" @click="emit('construct')">世界构建</button><button type="button" :disabled="enabled === false" @click="emit('start')">百相流转</button></div>
-          <p class="bmx-world-hint">世界构建整理人物与稳定社交基础，保留已有经历；首次流转会自动建底，随后承接剧情发展。</p>
+          <p class="bmx-world-hint">首次流转会自动构建世界。每轮先核对正文与圈子氛围，再按人物或共同事务分别推演，请求次数随本轮需要变化。</p>
         </template>
       </template>
     </section>

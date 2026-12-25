@@ -2,7 +2,8 @@
 import {computed,nextTick,ref,shallowRef,watch} from 'vue';
 import type {ControllerState} from '../application/contracts';
 import type {DevelopmentView} from '../application/development';
-import {hearingActivities} from './hearing-activities';
+import {hearingPosition} from './story-time';
+import {hearingSections} from './hearing-activities';
 import {activityStatusLabel} from './current-activities';
 import SmileAvatar from './SmileAvatar.vue';
 import ModuleHealth from './ModuleHealth.vue';
@@ -12,13 +13,8 @@ const emit=defineEmits<{person:[id:string]}>();
 const root=ref<HTMLElement>();
 const participantsPopup=ref<HTMLElement>();
 const expanded=ref(new Set<string>());
-const rows=computed(()=>hearingActivities(props.state.world));
-const echoesOpen=ref(false);
-const ended=computed(()=>rows.value.filter(row=>row.activity.status==='completed'));
-const sections=computed(()=>[
- {id:'current',rows:rows.value.filter(row=>row.activity.status!=='completed')},
- ...(ended.value.length?[{id:'echoes',rows:ended.value}]:[]),
-]);
+const sections=computed(()=>hearingSections(props.state.world));
+const opened=ref(new Set<string>());
 const echoWave=[4,7,12,17,12,7,4];
 const scrollRoot=()=>root.value?.closest<HTMLElement>('.bmx-shell-content');
 
@@ -28,23 +24,25 @@ const openRoster=shallowRef<{
  docked:boolean;
  style:Record<string,string>;
 }|null>(null);
-const rosterPeople=computed(()=>rows.value.find(row=>row.activity.id===openRoster.value?.activityId)?.people??[]);
+const rosterPeople=computed(()=>sections.value.flatMap(section=>section.rows).find(row=>row.id===openRoster.value?.activityId)?.people??[]);
 
 function toggleProgress(id:string) {
  if(expanded.value.has(id))expanded.value.delete(id);
  else expanded.value.add(id);
 }
 async function focusActivity(id:string) {
- if(ended.value.some(row=>row.activity.id===id))echoesOpen.value=true;
+ const section=sections.value.find(group=>group.rows.some(row=>row.activity?.id===id));
+ if(section&&section.id!=='current')opened.value.add(section.id);
  await nextTick();
  const target=root.value?.querySelector<HTMLElement>(`[data-result-id="${CSS.escape(id)}"]`);
  const scroll=scrollRoot();
  if(target&&scroll)scroll.scrollTop+=target.getBoundingClientRect().top-scroll.getBoundingClientRect().top;
 }
 defineExpose({focusActivity});
-function toggleEchoes() {
- echoesOpen.value=!echoesOpen.value;
- if(!echoesOpen.value)void closeRoster();
+function toggleSection(id:string) {
+ if(opened.value.has(id))opened.value.delete(id);
+ else opened.value.add(id);
+ void closeRoster();
 }
 
 async function closeRoster(restoreFocus=false) {
@@ -78,8 +76,8 @@ function choosePerson(id:string) {
  void closeRoster();
  emit('person',id);
 }
-watch(()=>props.state.world.id,()=>{expanded.value.clear();echoesOpen.value=false;});
-watch([()=>props.active,()=>props.stage,rows],()=>void closeRoster());
+watch(()=>props.state.world.id,()=>{expanded.value.clear();opened.value.clear();});
+watch([()=>props.active,()=>props.stage,sections],()=>void closeRoster());
 watch(openRoster,(roster,_previous,onCleanup)=>{
  const stage=props.stage,scroll=scrollRoot();
  if(!roster||!stage||!scroll)return;
@@ -111,37 +109,39 @@ watch(openRoster,(roster,_previous,onCleanup)=>{
 </script>
 <template>
  <section ref="root" class="bmx-page bmx-hearing-page" role="tabpanel" aria-labelledby="bmx-tab-hearing" @keydown="rosterKeydown">
-  <ModuleHealth :state="state" :development="development" ready-label="事务已载入"/>
+  <ModuleHealth :state="state" :development="development" :ready-label="hearingPosition(state.world)||'事务已载入'" />
   <template v-for="section in sections" :key="section.id">
-   <button v-if="section.id==='echoes'" class="bmx-hearing-echoes-toggle" type="button"
-    :aria-expanded="echoesOpen" aria-controls="bmx-hearing-echoes" @click="toggleEchoes">
+   <p v-if="section.id==='current'&&!section.rows.length" class="bmx-empty-state">{{ sections.length>1?'本轮暂无新进展。':'暂无事务。' }}</p>
+   <button v-if="section.id!=='current'" class="bmx-hearing-echoes-toggle" type="button"
+    :aria-expanded="opened.has(section.id)" :aria-controls="'bmx-hearing-'+section.id" @click="toggleSection(section.id)">
     <span class="bmx-hearing-echoes-rule" aria-hidden="true">
      <i v-for="(height,index) in echoWave" :key="index" :style="{height:height+'px'}"></i>
     </span>
-    <span class="bmx-hearing-echoes-label">余音</span>
+    <span class="bmx-hearing-echoes-label">{{ section.label }} · {{ section.rows.length }}</span>
     <span class="bmx-hearing-echoes-rule is-end" aria-hidden="true">
      <i v-for="(height,index) in echoWave" :key="index" :style="{height:height+'px'}"></i>
     </span>
    </button>
-   <div :id="section.id==='echoes'?'bmx-hearing-echoes':undefined" v-show="section.id!=='echoes'||echoesOpen">
-    <template v-if="section.id!=='echoes'||echoesOpen">
-     <article v-for="(row,index) in section.rows" :key="row.activity.id" class="bmx-hearing-task" :data-result-id="row.activity.id" :data-status="row.activity.status">
-      <div class="bmx-hearing-timeline" :class="{'is-expanded':row.earlierProgress.length&&expanded.has(row.activity.id)}">
+   <div :id="section.id==='current'?undefined:'bmx-hearing-'+section.id" v-show="section.id==='current'||opened.has(section.id)">
+    <template v-if="section.id==='current'||opened.has(section.id)">
+     <article v-for="(row,index) in section.rows" :key="row.id" class="bmx-hearing-task" :data-result-id="row.id" :data-status="row.activity?.status??'experience'">
+      <div class="bmx-hearing-timeline" :class="{'is-expanded':row.earlierProgress.length&&expanded.has(row.id)}">
        <div class="bmx-hearing-step">
-        <button v-if="row.earlierProgress.length" type="button" class="bmx-hearing-progress-toggle" :aria-expanded="expanded.has(row.activity.id)" :aria-controls="'bmx-hearing-progress-'+section.id+'-'+index" @click="toggleProgress(row.activity.id)">
+        <button v-if="row.earlierProgress.length" type="button" class="bmx-hearing-progress-toggle" :aria-expanded="expanded.has(row.id)" :aria-controls="'bmx-hearing-progress-'+section.id+'-'+index" @click="toggleProgress(row.id)">
          <span class="bmx-hearing-body">{{ row.body }}</span><i class="bmx-chevron" aria-hidden="true"></i>
         </button>
         <p v-else class="bmx-hearing-body">{{ row.body }}</p>
        </div>
-       <ol v-if="row.earlierProgress.length" v-show="expanded.has(row.activity.id)" :id="'bmx-hearing-progress-'+section.id+'-'+index" class="bmx-hearing-history" aria-label="此前进展">
-        <template v-if="expanded.has(row.activity.id)">
+       <ol v-if="row.earlierProgress.length" v-show="expanded.has(row.id)" :id="'bmx-hearing-progress-'+section.id+'-'+index" class="bmx-hearing-history" aria-label="此前进展">
+        <template v-if="expanded.has(row.id)">
          <li v-for="entry in row.earlierProgress" :key="entry.id" class="bmx-hearing-step bmx-hearing-previous">{{ entry.body }}</li>
         </template>
        </ol>
       </div>
       <footer class="bmx-hearing-footer">
-       <span class="bmx-task-status" :data-status="row.activity.status" :title="row.activity.status==='completed'?'整条事项已完成':undefined">{{ row.activity.status==='active'?'推进中':activityStatusLabel(row.activity) }}</span>
-       <button v-if="row.people.length>3" type="button" class="bmx-hearing-member-group" :aria-label="`查看全部 ${row.people.length} 位参与人物`" :aria-expanded="openRoster?.activityId===row.activity.id" aria-haspopup="dialog" :aria-controls="openRoster?.activityId===row.activity.id?'bmx-hearing-people':undefined" @click="toggleRoster(row.activity.id,$event)">
+       <span class="bmx-task-status" :data-status="row.activity?.status??'experience'" :title="row.activity?.status==='completed'?'整条事项已完成':undefined">{{ !row.activity?'经历':row.activity.status==='active'?'推进中':activityStatusLabel(row.activity) }}</span>
+       <small v-if="row.floor!==null" class="bmx-hearing-floor" title="该条最近一次更新时，百面相处理到的正文楼号">#{{ row.floor }}</small>
+       <button v-if="row.people.length>3" type="button" class="bmx-hearing-member-group" :aria-label="`查看全部 ${row.people.length} 位参与人物`" :aria-expanded="openRoster?.activityId===row.id" aria-haspopup="dialog" :aria-controls="openRoster?.activityId===row.id?'bmx-hearing-people':undefined" @click="toggleRoster(row.id,$event)">
         <span class="bmx-hearing-avatar-stack" aria-hidden="true"><SmileAvatar v-for="p in row.people.slice(0,3)" :key="p.id" class="bmx-hearing-stacked-avatar" :person-id="p.id" :temperament="p.temperament" :size="18"/></span>
         <i class="bmx-hearing-ellipsis" aria-hidden="true"></i>
        </button>
@@ -155,7 +155,6 @@ watch(openRoster,(roster,_previous,onCleanup)=>{
     </template>
    </div>
   </template>
-  <p v-if="!rows.length" class="bmx-empty-state">暂无事务。</p>
   <Teleport v-if="stage&&openRoster" :to="stage">
    <aside id="bmx-hearing-people" ref="participantsPopup" class="bmx-hearing-participants-popup" :class="{'is-docked':openRoster.docked}" :style="openRoster.style" role="dialog" aria-label="参与人物" tabindex="-1" @keydown="rosterKeydown">
     <header><span>参与人物</span><button type="button" class="bmx-hearing-close-people bmx-icon-button" aria-label="关闭参与人物" @click="closeRoster(true)"><i aria-hidden="true"></i></button></header>

@@ -1,7 +1,8 @@
+import {unboundUser} from '../domain/source-people';
 import {emotionGuidance} from '../domain/emotion';
 import {collectLifeMaterials} from './life-materials';
 import {mergeLifeRhythm} from './life-rhythm';
-import {readStoryClock,normalizeStoryTime,storyMinutes} from '../host/story-clock';
+import {readStoryClock,readStoryStart,normalizeStoryTime,storyClockFrame} from '../host/story-clock';
 import type { AdvanceDependencies, StoryInput,WorldSettings } from '../application/contracts';
 import type { SourcePerson } from '../domain/source-people';
 import {recordBody} from '../domain/world';
@@ -23,7 +24,7 @@ import {focusCircles,focusAtmospheres,flowFoundation,flowPeople,circleEmotionCon
 import {returnedIdentity} from './returned-identity';
 import {drawAngles} from '../vendor/gouhua-vectors/draw';
 import {hearingKnowledge} from './hearing-knowledge';
-import {privateProse,readPublicCue} from './story-evidence';
+import {isFreshTurn,privateProse,readPublicCue} from './story-evidence';
 import {JSON_OUTPUT_RULES} from './json';
 import {HEARING_PROGRESS_STYLE} from './prompts';
 
@@ -52,19 +53,18 @@ export function rebaseDevelopmentPreparation(input:DevelopmentInput,prepared:Dev
  }
  if(!prepared.focus)return withDevelopmentRoles(input,prepared);
  const savedTaste=input.state.simulationRanges?.at(-1);
- const floors=new Set(input.story.turns.filter(turn=>turn.calibrationEligible!==false&&turn.seq>(input.state.processedThroughSeq??0)).map(turn=>'history-floor:'+turn.seq));
+ const floors=new Set(input.story.turns.filter(turn=>isFreshTurn(turn,input.state.processedThroughSeq??0)).map(turn=>'history-floor:'+turn.seq));
  // A formal name learned in this taste ACK helps match this batch, without overriding QQJ's aliases.
  const aliases=new Map(savedTaste?.referenceSources&&savedTaste.throughSeq===input.story.throughSeq
    ? (input.state.foundation?.people??[]).filter(row=>row.currentStateWindowId===savedTaste.id&&row.sources.some(source=>source.kind==='chat'&&floors.has(source.id))).map(row=>[row.id,row.aliases] as const)
    : []);
  const matching=input.people.map(person=>aliases.has(person.id)?{...person,aliases:[...person.aliases,...aliases.get(person.id)!]}:person);
  const focus=selectFlowFocus(matching,input.state,input.story.turns,prepared.currentClock,input.cameraPersonIds);
- const ids=new Set(focus.personIds);
- const materials=prepared.materials.map(batch=>({...batch,materials:batch.materials.filter(row=>ids.has(row.personId))}));
- return withDevelopmentRoles(input,{...prepared,focus,materials});
+ // Keep loaded owner records through stage changes. Each consumer selects its own allowed subset.
+ return withDevelopmentRoles(input,{...prepared,focus});
 }
 function withDevelopmentRoles(input:DevelopmentInput,prepared:DevelopmentPreparation):DevelopmentPreparation {
- const controlled=new Set([...(input.state.developmentOnstagePersonIds??[]),...(input.cameraPersonIds??[]),...input.people.filter(person=>person.specialRole==='user').map(person=>person.id)]);
+ const controlled=new Set([...(input.state.developmentOnstagePersonIds??[]),...(input.cameraPersonIds??[]),...input.people.filter(person=>unboundUser(person)).map(person=>person.id)]);
  const focused=prepared.focus&&new Set(prepared.focus.personIds);
  const roles=(predicate:(person:SourcePerson)=>boolean)=>input.people.filter(predicate).map(person=>({personId:person.id,name:person.displayName}));
  return {...prepared,narrativeRoles:{storyControlled:roles(person=>controlled.has(person.id)),autonomous:roles(person=>!controlled.has(person.id)&&(!focused||focused.has(person.id))),policy:prepared.narrativeRoles.policy},restHint:input.initial?{generate:true,reason:'initial'}:developmentGate(input.state,input.people.filter(person=>!focused||focused.has(person.id)),prepared.currentClock)};
@@ -94,7 +94,7 @@ export async function prepareDevelopment(input:DevelopmentInput & {dependencies:
   const materials=[...(input.prepared?.materials??[]),...collected.materials].map(batch=>focused?{...batch,materials:batch.materials.filter(row=>focused.has(row.personId))}:batch);
   recordDiagnostic(input.diagnostic,'materials-read',{materialReads:collected.readCount,materialCharacters:collected.characters,requestedCharacters:collected.requestedCharacters,throughSeq:input.story.throughSeq,candidatePeople:focus?.personIds.length,candidateActivities:focus?.activityIds.length});
   input.signal?.throwIfAborted();
-  return withDevelopmentRoles(input,{materials,materialPersonIds:[...supplied,...pending.map(person=>person.id)],worldSettings,currentClock,focus,creativeFrame:selectCreativeFrame(input.state.scopeId,currentClock,input.state.developmentCreativeFrame),narrativeRoles:{storyControlled:[],autonomous:[],policy:'自主候选供择机，提名不表示在场。依本批正文声明stages，未明确离场不解除，user不自主。'},restHint:{generate:true,reason:'preparation'}});
+  return withDevelopmentRoles(input,{materials,materialPersonIds:[...supplied,...pending.map(person=>person.id)],worldSettings,currentClock,focus,creativeFrame:selectCreativeFrame(input.state.scopeId,currentClock,input.state.developmentCreativeFrame),narrativeRoles:{storyControlled:[],autonomous:[],policy:'自主候选供择机，提名不表示在场。依本批正文声明stages，未明确离场不解除，以场段为准，已绑定人设与他人同等判断。'},restHint:{generate:true,reason:'preparation'}});
 }
 
 function hearingSelection(input:DevelopmentInput,prepared:DevelopmentPreparation) {
@@ -146,7 +146,9 @@ export function developmentContext(input:DevelopmentInput,prepared:DevelopmentPr
     circleEmotions,
     ...(options.construction?{creativeFrame:prepared.creativeFrame}:creativeAngles.length?{creativeAngles}:{}),
     atmospheres:atmospheres.map(({visual,...semantic})=>({...semantic,...(semantic.emotion?{emotionGuidance:emotionGuidance(semantic.emotion)}:{})})),narrativeRoles:prepared.narrativeRoles,restHint:prepared.restHint,
-    ...foundation,materials:options.construction ? materials : materials.map(({routerText:_,...personal})=>personal),
+    ...foundation,materials:options.construction
+      ? materials.map(({status,coverage,materials:rows})=>({status,coverage,materials:rows.map(({personId,profileText})=>({personId,profileText}))}))
+      : materials.map(({routerText:_,...personal})=>personal),
     ...(options.construction ? {} : {viewpoints:hearingKnowledge(memory.events,memory.knowledge).views()}),
     ...(focus?{sourceContract:{storySeqs:references.sourceContract.storySeqs,calibrationSeqs:references.sourceContract.calibrationSeqs,factIds:references.sourceContract.factIds}}:{personContexts:memory.personContexts,...references}),
   };
@@ -164,6 +166,7 @@ activities / events 里有人因某件已存经历作决定时，逐人列 usesK
 ${JSON_OUTPUT_RULES}
 顶层结构如下。无条目的数组用 []。已有场段可直接引用，此时 stages 用 []。确实没有可写的场外变化时给出具体的 quietReason。
 {"stages":[],"activities":[],"events":[],"knowledge":[],"continuingEffects":[],"foundation":{"people":[],"groups":[],"relations":[]},"calibration":{"facts":[],"activityUpdates":[],"eventCorrections":[],"knowledgeCorrections":[]},"quietReason":""}
+新事务和关联进展要分别填写人物声明，例如 activities 项 {"key":"a1","description":"事务现状","status":"active","participantIds":["P1"],"stageKey":"本轮场段","assertedPersonIds":["P1"],"assertsUser":false}；关联的 events 项同样逐项填写这三个场段与断言字段，activityId 填 "a1"。示例中的人物和场段按本轮输入替换。
 返回前核对每条事务与经历。旧条目用输入给出的 id，新条目用本答唯一的 key。events.activityId 只填已给的旧事务 id、本答新事务的 key 或 null。每条新行动及其知情、后续影响都给有效的 stageKey、assertedPersonIds 和布尔 assertsUser。只保留可确认的人物与引用。`;
   const response = await input.dependencies.model.request({ task: 'development', instructions, signal: input.signal, onStarted: input.onStarted, input:developmentContext(input,prepared,{view}) });
   input.signal?.throwIfAborted();
@@ -204,7 +207,7 @@ function normalizeLocalActivityIds(activities:Record<string,any>[],events:Record
   });
 }
 
-export function applyDevelopment(input: DevelopmentInput, response: unknown, selection?:{memory:SuppliedMemory;sources?:Map<string,SourceRef>;referenceStages?:SceneStage[]}): DevelopmentResult {
+export function applyDevelopment(input: DevelopmentInput, response: unknown, selection?:{memory:SuppliedMemory;sources?:Map<string,SourceRef>;referenceStages?:SceneStage[];readings?:Map<string,WorldEvent['publication']>;acceptedEventIds?:Map<string,string>}): DevelopmentResult {
   const suppliedMemory=selection?.memory??selectWorldMemory(input.people,input.state),initialFoundation=input.state.foundation;
   const suppliedEvents=new Set(suppliedMemory.events.map(event=>event.id));
   const existingEventIds=new Set(input.state.events.map(event=>event.id));
@@ -220,22 +223,23 @@ export function applyDevelopment(input: DevelopmentInput, response: unknown, sel
   let text = typeof endpoint?.text === 'string' ? normalizeStoryTime(endpoint.text.trim()) : '';
   let sources = Array.isArray(endpoint?.sourceSeqs) ? endpoint.sourceSeqs : [];
   const oldEnd = savedEndpoint(input.state);
-  const previousClock = savedStoryClock(input.state);
+  const previousClock = savedStoryClock(input.state)??readStoryStart(input.story.turns);
   const fromClock = oldEnd?.sourceSeqs.length ? boundaryClock(oldEnd.text) : null;
   const clockFloor = input.story.turns.filter(turn=>!turn.isUser).at(-1);
   let from = oldEnd ? {...oldEnd,text:fromClock??oldEnd.text} : {id:newId(),text:previousClock??input.state.storyTime?.text??'当前起点',sourceSeqs:input.story.turns.map(turn=>turn.seq)};
   let validEnd = Boolean(text && (text === input.state.storyTime?.text || sources.length > 0 && sources.every((seq: number) => seqs.has(seq))));
   const currentClock=developmentClock(input),referenceCurrent=processedCurrentReference(input);
   const formalClock=!referenceCurrent&&clockFloor&&(input.initial||clockFloor.calibrationEligible!==false)?currentClock:null;
-  const cutoff=storyMinutes(formalClock);
-  const knownStart=[storyMinutes(previousClock),storyMinutes(fromClock)].filter((time):time is number=>time!==null);
+  const {minutes}=storyClockFrame(formalClock);
+  const cutoff=minutes(formalClock);
+  const knownStart=[minutes(previousClock),minutes(fromClock)].filter((time):time is number=>time!==null);
   const previous=knownStart.length?Math.max(...knownStart):null;
   const olderClock=cutoff!==null&&previous!==null&&cutoff<previous;
   if(referenceCurrent){text=currentClock??'';sources=oldEnd?.sourceSeqs??[];validEnd=Boolean(text);}
   else if(formalClock){text=formalClock;sources=[clockFloor!.seq];validEnd=!olderClock;}
   // The first flow refines the baseline's same instant.
   const baselineCurrent=input.initial&&input.state.worldBaseline?.needsCurrentDevelopment===true;
-  const sameClock=cutoff!==null&&storyMinutes(from.text)===cutoff;
+  const sameClock=cutoff!==null&&minutes(from.text)===cutoff;
   const to = baselineCurrent ? validEnd ? {...from,text,sourceSeqs:[...new Set<number>(sources)]} : from : input.initial&&!validEnd ? {id:newId(),text:'当前起点',sourceSeqs:input.story.turns.map(turn=>turn.seq)} : validEnd&&text!==from.text&&!sameClock ? {id:newId(),text,sourceSeqs:[...new Set<number>(sources)]} : from;
   if(input.initial)from=to;
   const throughSeq = input.story.throughSeq;
@@ -247,7 +251,7 @@ export function applyDevelopment(input: DevelopmentInput, response: unknown, sel
     const time=normalizeStoryTime(value.trim());
     const sameDay=cutoff!==null&&previous!==null&&Math.floor(cutoff/1440)===Math.floor(previous/1440);
     const date=sameDay?formalClock?.split(/[T ]/,1)[0]:undefined;
-    const exact=storyMinutes(time)??(date&&/^\d{1,2}:\d{2}(?::\d{2})?$/.test(time)?storyMinutes(date+'T'+time):null);
+    const exact=minutes(time)??(date&&/^\d{1,2}:\d{2}(?::\d{2})?$/.test(time)?minutes(date+'T'+time):null);
     return cutoff!==null&&exact!==null&&exact>cutoff?null:time;
   };
   const source = {kind:'simulation' as const,id:window.id,label:from.id === to.id ? to.text : `${from.text} → ${to.text}`};
@@ -326,7 +330,7 @@ export function applyDevelopment(input: DevelopmentInput, response: unknown, sel
     rows.push(claim); transfers.set(claim.viaEventId,rows);
   }
   const checkpoints = new Set<string>();
-  const deferred = new Map<string,{row:Record<string,any>;participants:string[]}>();
+  const deferred = new Map<string,{row:Record<string,any>;participants:string[];fromProgress:boolean}>();
   const eventStages = new Map<string,number>();
   const intermediateChanges = new Set<string>();
   for (const item of boundary.ordered(creativeActivities)) {
@@ -342,13 +346,23 @@ export function applyDevelopment(input: DevelopmentInput, response: unknown, sel
     if (!access.permits(row,participants.length ? participants : old?.participantIds ?? [],eventRefs)) continue;
     // A rejected cutoff summary can still declare the identity used by an explicit earlier event.
     let declaredId:string|undefined;
-    if(!old && boundary.index(row)!==undefined && typeof row.key==='string'&&row.key.trim()&&recordBody(row)&&participants.length&&Array.isArray(row.assertedPersonIds)&&row.assertedPersonIds.every((id:string)=>ids.has(id))&&row.assertsUser===false) {
-      declaredId=newId();bindActivity(row.key,declaredId);deferred.set(declaredId,{row,participants});identityParticipants.set(declaredId,participants);
+    if (!old && key && boundary.index(row) !== undefined && recordBody(row) && participants.length) {
+      const subjects = row.assertedPersonIds;
+      const missingClaim = subjects === undefined || row.assertsUser === undefined;
+      const validSubjects = Array.isArray(subjects) && subjects.every(id => ids.has(id));
+      const explicitClaimsValid = (subjects === undefined || validSubjects) && (row.assertsUser === undefined || row.assertsUser === false);
+      // A partial declaration may reserve a local reference. Its prose never becomes a checkpoint.
+      if (explicitClaimsValid && (!missingClaim || !boundary.isProtected(row, [...participants, ...(subjects ?? [])]))) {
+        declaredId = newId();
+        bindActivity(key, declaredId);
+        deferred.set(declaredId, {row, participants, fromProgress: missingClaim});
+        identityParticipants.set(declaredId, participants);
+      }
     }
     const involved=[...(old?.participantIds ?? []),...(old?identityParticipants.get(old.id)??[]:[]),...participants];
     const change = activityChange({...row,...(row.personIds ? {participantIds:participants} : {})},ids);
     // A repeated protected snapshot is only an old reference; offstage final checkpoints keep their precedence.
-    if(old&&boundary.isProtected(row,involved)&&!involved.some(id=>input.people.some(person=>person.id===id&&person.specialRole==='user'))&&unchangedActivityReference(row,old,ids,change)) {bindActivity(row.key,old.id);submittedWork--;continue;}
+    if(old&&boundary.isProtected(row,involved)&&!involved.some(id=>input.people.some(person=>person.id===id&&unboundUser(person)))&&unchangedActivityReference(row,old,ids,change)) {bindActivity(row.key,old.id);submittedWork--;continue;}
     if (!boundary.allows(row,involved,'activity')) { if(old)bindActivity(row.key,old.id); continue; }
     if (!boundary.allows(row,involved,'activity-checkpoint',true)) {
       if(old)bindActivity(row.key,old.id);
@@ -378,15 +392,28 @@ export function applyDevelopment(input: DevelopmentInput, response: unknown, sel
     if (!boundary.allows(row,[...participants,...(activity?.participantIds ?? pending?.participants ?? []),...(activityId?identityParticipants.get(activityId)??[]:[]),...(statedChange.participantIds ?? []),...strings(row.continuingForPersonIds)],'event')) continue;
     if (!access.permits(row,participants,eventRefs)) continue;
     if(pending && !activity) {
-      // Only an explicit first-event snapshot establishes a past activity whose cutoff summary was withheld.
-      if(!statedChange.status)continue;
-      activity={id:activityId!,description:recordBody(asObject(row.activityChange)??{})||recordBody(row),status:statedChange.status??'planned',participantIds:statedChange.participantIds??pending.participants,sources:[source]};
+      if (pending.fromProgress) {
+        // Use only a fully checked event for this line, in the same scene and for the same people.
+        if (pending.row.stageKey !== row.stageKey || !participants.length ||
+            !pending.participants.every(id => participants.includes(id)) || !participants.every(id => pending.participants.includes(id)) ||
+            !boundary.allows(row, [...participants, ...(statedChange.participantIds ?? [])], 'activity-checkpoint', true)) continue;
+      } else if (!statedChange.status) {
+        // An earlier event can establish a withheld end checkpoint only with its own explicit status.
+        continue;
+      }
+      activity = {
+        id: activityId!, description: recordBody(asObject(row.activityChange) ?? {}) || recordBody(row),
+        status: statedChange.status ?? 'active', participantIds: statedChange.participantIds ?? pending.participants, sources: [source],
+      };
       activities.set(activity.id,activity);
     }
     const change=activity && manual(activity) ? {} : statedChange;
     const id=newId();bindEvent(row.key,id);
+    if(typeof row.key==='string')selection?.acceptedEventIds?.set(row.key,id);
     const statedTime=asObject(row.storyTime)?.text??row.storyTime;
     const event:WorldEvent={id,activityId,description:recordBody(row),participantIds:participants,storyTime:{text:factTime(statedTime)??source.label,source},sources:[source],simulationWindowId:window.id,...(Object.keys(change).length?{activityChange:change}:{}),...(Array.isArray(row.continuingForPersonIds)?{continuingForPersonIds:strings(row.continuingForPersonIds).filter(id=>ids.has(id))}:{})};
+    const reading=selection?.readings?.get(row.key);
+    if(reading&&participants.length===1)event.publication=reading;
     const cue=readPublicCue(row);
     if(row.visibility==='private'||row.usesKnowledge?.length||transfers.has(row.key)||privateProse.test(event.description)) event.visibility='private';
     else if(cue) event.publicCue=cue;
@@ -399,7 +426,9 @@ export function applyDevelopment(input: DevelopmentInput, response: unknown, sel
          !row.usesKnowledge?.some((use:Record<string,any>)=>use.personId===sender&&(eventRefs.get(use.eventId)??use.eventId)===original)||
          !boundary.allows(claim,[sender,receiver],'knowledge')) continue;
       if(knowledge.some(item=>item.personId===receiver&&item.eventId===original)){submittedWork--;continue;}
-      knowledge.push({personId:receiver,eventId:original,fromPersonId:sender,viaEventId:id,reason:claim.reason.trim(),sources:[source]});
+      const prior=knowledge.find(k=>k.eventId===original&&k.personId===sender&&k.viaEventId);
+      knowledge.push({personId:receiver,eventId:original,fromPersonId:sender,viaEventId:id,
+        ...(prior?.viaEventId?{previousViaEventId:prior.viaEventId}:{}),reason:claim.reason.trim(),sources:[source]});
       access.grant(original,receiver,'report'); addedKnowledge++; acceptedWork++;
     }
     access.register(event);
@@ -484,7 +513,7 @@ export function applyDevelopment(input: DevelopmentInput, response: unknown, sel
   const actualChange=changed.length||addedEvents||addedKnowledge||!equal(calibrated.events,input.state.events)||!equal(calibrated.knowledge,input.state.knowledge)||!equal(calibrated.foundation,initialFoundation);
   const quiet=typeof data.quietReason==='string'&&Boolean(data.quietReason.trim());
   const readable=quiet||resultTables.some(value=>Array.isArray(value)?!value.length||value.some(asObject):Boolean(asObject(value)));
-  const hasNewBody=input.story.turns.some(turn=>!turn.isUser&&turn.calibrationEligible!==false&&turn.seq>(input.state.processedThroughSeq??0));
+  const hasNewBody=input.story.turns.some(turn=>!turn.isUser&&isFreshTurn(turn,input.state.processedThroughSeq??0));
   const noNewWork=!actualChange&&!input.initial&&input.state.automaticDevelopmentEnabled===true&&readable&&hasNewBody;
   if(!actualChange&&!noNewWork&&(submittedWork>0&&acceptedWork===0 || !quiet)){
     recordDiagnostic(input.diagnostic,'work-rejected',{acceptedWork,submittedWork,calibrationRejections:calibrationRejections.slice(0,24),boundaryRejections:boundary.rejected.slice(0,24),boundaryRejectionCount:boundary.rejected.length});

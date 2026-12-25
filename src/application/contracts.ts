@@ -8,7 +8,10 @@ export type PeopleDirectoryStatus = 'ready' | 'empty' | 'waiting' | 'unavailable
 export interface PeopleDirectoryRead { status: PeopleDirectoryStatus; message: string; scopeId: string | null; people: SourcePerson[] }
 export interface PeopleDirectoryReader { readPeople(): PeopleDirectoryRead }
 export interface QuestionMaterialRequest { question: string; personIds: string[]; maxCharacters: number }
-export interface QuestionMaterial { personId: string; profileText: string; stateText: string; memoryText: string; refs: QuestionMaterialRef[]; sources: SourceRef[] }
+// Local provenance stays attached during material selection, outside serialized model requests.
+export const materialOrigins=Symbol('materialOrigins');
+export const materialClocks=Symbol('materialClocks');
+export interface QuestionMaterial { [materialOrigins]?:ReadonlyMap<string,number>; [materialClocks]?:ReadonlyMap<number,string>; personId: string; profileText: string; stateText: string; memoryText: string; refs: QuestionMaterialRef[]; sources: SourceRef[] }
 export interface QuestionMaterialRef { floorIds: string[]; memoryId: string }
 export type QuestionMaterialStatus = 'ready' | 'empty' | 'waiting' | 'unavailable' | 'error';
 export interface QuestionMaterialRead { status: QuestionMaterialStatus; message: string; routerText: string; materials: QuestionMaterial[]; coverage: { partial: boolean; cseStatus: string } }
@@ -38,9 +41,11 @@ export interface ConfigService {
   renamePreset(id: string, name: string): Promise<void>;
   deletePreset(id: string): Promise<void>;
 }
-export interface ModelRequest { task: 'plan' | 'advance' | 'history' | 'trajectory' | 'trajectory-batch' | 'development' | 'atmosphere' | 'world-construction' | 'smell'; instructions: string; input: unknown; signal?: AbortSignal; onStarted?: () => void; diagnostic?:DiagnosticTrace }
+export interface ModelRequest { task: 'scene' | 'plan' | 'advance' | 'history' | 'trajectory' | 'trajectory-batch' | 'development' | 'atmosphere' | 'world-construction' | 'smell'; instructions: string; input: unknown; signal?: AbortSignal; onStarted?: () => void; diagnostic?:DiagnosticTrace }
 export interface ModelRequester { request(request: ModelRequest): Promise<unknown> }
-export interface StoryTurn { seq: number; text: string; isUser: boolean; /** Reference clocks remain usable for time boundaries, not author corrections. */ calibrationEligible?: boolean }
+// Local metadata follows a copied floor, but never enters JSON material or a public quote.
+export const sceneRoster=Symbol('sceneRoster');
+export interface StoryTurn { [sceneRoster]?:string[]; seq: number; text: string; isUser: boolean; /** Reference clocks remain usable for time boundaries, not author corrections. */ calibrationEligible?: boolean; continuation?: boolean }
 export type StoryInputStatus = 'ready' | 'waiting' | 'empty';
 export interface StoryInput { status: StoryInputStatus; message: string; throughSeq: number | null; turns: StoryTurn[]; source: SourceRef; latestAiSeq?: number | null }
 export interface StoryInputReader { readStoryInput(input: { afterSeq: number | null }): StoryInput }
@@ -57,7 +62,7 @@ export interface WorldSettingsReader { read(): Promise<WorldSettings> }
 export interface AdvanceDependencies { model: ModelRequester; materials: QuestionMaterialReader; worldSettings?: WorldSettingsReader }
 export interface AdvanceResult { state: NpcWorldState; report: AdvanceReport; currentActivityUpdates?: Array<{id: string; change: import('../domain/world').ActivityChange}>; calibration?: import('../simulation/calibration').Calibration | null; calibratedState?: NpcWorldState; window?: import('../domain/world').SimulationWindow }
 export interface SimulationAdvancer { advance(input: { people: SourcePerson[]; state: NpcWorldState; story: StoryInput; mode?: 'start' | 'advance'; window?: import('../domain/world').SimulationWindow; inputCharacters?: number; dependencies: AdvanceDependencies }): Promise<AdvanceResult> }
-export interface ControllerDependencies { worldSettings?:WorldSettingsReader; diagnostics?:DevelopmentDiagnostics; directory: PeopleDirectoryReader; repository: WorldRepository; publicMessages?:PublicMessageRepository; story: StoryInputReader; history?: StoryHistoryReader; readiness?:StoryReadinessReader; config: ConfigService; createModelRequester(profiles: { primary: ModelProfile; secondary: ModelProfile }): ModelRequester; materials: QuestionMaterialReader; advancer: SimulationAdvancer }
+export interface ControllerDependencies { qqj:import("../sources/qqj-world").QQJWorld; worldSettings?:WorldSettingsReader; diagnostics?:DevelopmentDiagnostics; directory: PeopleDirectoryReader; repository: WorldRepository; publicMessages?:PublicMessageRepository; story: StoryInputReader; history?: StoryHistoryReader; readiness?:StoryReadinessReader; config: ConfigService; createModelRequester(profiles: { primary: ModelProfile; secondary: ModelProfile }): ModelRequester; materials: QuestionMaterialReader; advancer: SimulationAdvancer }
 export interface ControllerState { world: WorldSnapshot; source: Pick<PeopleDirectoryRead, 'status' | 'message'>; processedThroughSeq: number | null; currentTimeStarted: boolean; busy: boolean; report: AdvanceReport | null; diagnostics: AdvanceDiagnostics | null; error: string }
 export interface HistoryIntakeView { status: 'idle' | 'checked' | 'collecting' | 'preview' | 'cancelled' | 'error' | 'saved'; fromSeq: number; throughSeq: number | null; batchCharacters: 12000 | 24000 | 48000; floors: number; excludedFloors: number; characters: number; batches: number; skipped: number; partial: boolean; progress: number; modelCalls: number; materialReads: number; currentBatch?: number; stage?: 'materials' | 'request' | 'merge'; canContinue?: boolean; message: string; candidate?: NpcWorldState; error?: string }
 export type { SourcePerson, NpcWorldState, StoryTime };

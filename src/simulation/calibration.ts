@@ -23,7 +23,7 @@ export function modelReferenceContract(state:Pick<NpcWorldState,'activities'|'ev
     sourceContract:{storySeqs:turns.map(turn=>turn.seq),calibrationSeqs:turns.filter(turn=>turn.calibrationEligible!==false).map(turn=>turn.seq),activityIds:state.activities.map(row=>row.id),eventIds:state.events.map(row=>row.id),factIds:state.events.filter(event=>historyFactSeqs(event).length).map(row=>row.id)},
     calibrationContract:{
       shape:'facts、eventCorrections、activityUpdates、knowledgeCorrections均为数组；以下描述每项字段，不是返回数据或可照抄的ID',
-      facts:{newFields:['key','description','participantIds','sourceSeqs'],existing:'id必须来自sourceContract.factIds'},
+      facts:{newFields:['key','description','participantIds','sourceSeqs'],optionalFields:['activityId'],existing:'id必须来自sourceContract.factIds'},
       activityUpdates:{existing:'id必须是sourceContract.activityIds或本答已有效建立的活动key；change只填实际变化，并给sourceSeqs',newFields:['key','change.description','change.status','change.participantIds','sourceSeqs']},
       eventCorrections:{fields:['eventId','byEventId','reason'],references:'eventId来自sourceContract.eventIds，byEventId来自合格正文事实或本答facts.key'},
       knowledgeCorrections:{fields:['personId','eventId','byEventId','treatment','reason'],treatment:['invalidated','retained-report']},

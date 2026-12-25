@@ -1,3 +1,4 @@
+import {appointments,scene} from './flow-fixture.mjs';
 import '../../scripts/source-loader.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,7 +10,7 @@ const {createQQJReadinessReader}=await import('../sources/qqj-readiness.ts');
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return{promise,resolve};};
 const person={id:'p',displayName:'店主甲',aliases:[],description:'经营小店',source:{kind:'plugin',id:'p',label:'资料'}};
-function fixture({every=1,automatic=true,blockSave=false,blockLoad=false,failSave=false,failHearing=false,reply}={}) {
+function fixture({due=true,every=1,automatic=true,blockSave=false,blockLoad=false,failSave=false,failHearing=false,reply,review}={}) {
  let stored={...createEmptyState('q'),processedThroughSeq:1,automaticDevelopmentEnabled:automatic,
   foundation:{throughSeq:1,windowId:'base',people:[{id:'p',name:'店主甲',aliases:[],identity:'店主',sources:[],establishedWindowId:'base',currentStateWindowId:'base'}],groups:[],relations:[]}};
  let revision=1,throughSeq=null,readyStatus='ready',scopeId='q',stopped=false,loads=0,peopleReads=0;
@@ -20,12 +21,17 @@ function fixture({every=1,automatic=true,blockSave=false,blockLoad=false,failSav
  const bridge={schemaVersion:1,kind:'qqj-public-memory-bridge',getReadiness(){return{status:readyStatus==='waiting'?'not-ready':readyStatus,identity:{qqjChatId:scopeId},readyThroughMessageIndex:throughSeq===null?null:throughSeq-1};},
   subscribeReadiness(fn){readyListeners.add(fn);return()=>readyListeners.delete(fn);},getSnapshot(){throw Error('no full snapshot');}};
  const readiness=createQQJReadinessReader({getGlobals:()=>({qqj_v3_public_bridge_v1:bridge})});
- const app=createPeopleWorld({directory:{readPeople(){peopleReads++;return{status:'ready',scopeId,people:[person],message:''};}},history:createStoryHistoryReader({getContext:()=>context}),readiness,
+ const app=createPeopleWorld({qqj:appointments(()=>due?[person.id]:[]),directory:{readPeople(){peopleReads++;return{status:'ready',scopeId,people:[person],message:''};}},history:createStoryHistoryReader({getContext:()=>context}),readiness,
   repository:{async load(scope){loads++;if(blockLoad)await loadGate.promise;return{state:{...structuredClone(stored),scopeId:scope},revision};},async save(_scope,state,expected){assert.equal(expected,revision);if(blockSave&&saves.length===0)await gate.promise;if(failSave)throw Error('save failed');stored=structuredClone(state);saves.push(stored);return{state:structuredClone(stored),revision:++revision};}},
   diagnostics:{begin(trigger){traces.push(trigger);return{id:trigger,protect(){},record(){}};}},
   story:{readStoryInput(){throw Error('legacy');}},config:{getProfile:async()=>({url:'https://offline.invalid',model:'mock',key:'fake'})},
   materials:{async readForQuestion(){return{status:'empty',message:'',routerText:'',materials:[],coverage:{partial:false}};}},
-  createModelRequester:()=>({async request(request){request.onStarted?.();calls.push(request);if(failHearing&&request.task==='development')throw Error('hearing failed');return reply?.(request)??(request.task==='atmosphere'?{atmosphereUpdates:[],quietReason:'店内照常经营。'}:{activities:[],events:[],knowledge:[],quietReason:'本段没有新事务。'});}}),advancer:{advance(){throw Error('legacy');}}});
+  createModelRequester:()=>({async request(request){request.onStarted?.();if(request.task==='scene'){
+    if(review)return review(request.input);
+    const result=reply?.({...request,task:'atmosphere'});
+    return {...scene(request.input),...(result?.stages?{stages:result.stages}:{})};
+   }
+   calls.push(request);if(failHearing&&request.task==='development')throw Error('hearing failed');return reply?.(request)??(request.task==='atmosphere'?{atmosphereUpdates:[],quietReason:'店内照常经营。'}:{activities:[],events:[],knowledge:[],quietReason:'本段没有新事务。'});}}),advancer:{advance(){throw Error('legacy');}}});
  app.configureDevelopment({isEnabled:()=>true,getEveryReplies:()=>every});
  const subscription=subscribeStoryCompletion((id,type,source)=>{if(stopped)return;const work=app.onStoryCompleted({source,eventSeq:typeof id==='number'?id+1:null,eventType:type});pending.add(work);work.finally(()=>pending.delete(work));},()=>context,readiness);
  async function settle(){for(let i=0;i<50&&(pending.size||app.state.value.busy);i++)await tick();assert.equal(pending.size,0);assert.equal(app.state.value.busy,false);}
@@ -107,7 +113,7 @@ test('hearing saves usable rows when it omits the only stage already established
   await f.app.refresh();
   f.progress(3);await f.settle();
   assert.deepEqual(f.calls.map(call=>call.task),['atmosphere','development']);
-  assert.deepEqual(f.calls[1].input.referenceStages,[{key:'story-3',sourceSeqs:[3],onstagePersonIds:[],offstagePersonIds:[]}]);
+  assert.equal(f.calls[1].input.story,undefined);assert.deepEqual(f.calls[1].input.people.map(p=>p.id),['p']);
   assert.equal(f.stored.processedThroughSeq,3);
   assert.deepEqual(f.stored.activities.map(row=>row.description),['把修好的旧货架挪回店门口。']);
   f.context.chat.push({mes:'又过了一会儿。',is_user:false},{mes:'下一次选择',is_user:true});
@@ -136,19 +142,19 @@ test('automatic flow treats protected-only proposals as a quiet floor and develo
   await f.app.refresh();f.progress(3);await f.settle();
   assert.equal(f.stored.processedThroughSeq,3);
   assert.equal(f.app.developmentView.value.status,'saved');
-  assert.equal(f.calls.length,2);
+  assert.equal(f.calls.length,1);
   assert.deepEqual(f.stored.activities,[]);
   assert.deepEqual(f.stored.events,[]);
   assert.equal(f.stored.developmentRoutines,undefined);
-  const firstHearing=f.calls[1].input;
-  assert.deepEqual(firstHearing.narrativeRoles.storyControlled.map(row=>row.personId),['p']);
-  assert.deepEqual(firstHearing.narrativeRoles.autonomous,[]);
-  assert.equal(Boolean(firstHearing.creativeAngles?.length),false);
+  assert.deepEqual(f.calls[0].input.stages[0].onstagePersonIds,['p']);
+
+
+
 
   f.context.chat.push({mes:'店主甲明确离开铺面。',is_user:false},{mes:'下一次选择',is_user:true});
   f.progress(5);await f.settle();
-  assert.deepEqual(f.calls.map(call=>call.task),['atmosphere','development','atmosphere','development']);
-  assert.deepEqual(f.calls[3].input.narrativeRoles.autonomous.map(row=>row.personId),['p']);
+  assert.deepEqual(f.calls.map(call=>call.task),['atmosphere','atmosphere','development']);
+  assert.deepEqual(f.calls[2].input.people.map(row=>row.id),['p']);
   assert.equal(f.stored.processedThroughSeq,5);
   assert.deepEqual(f.stored.events.map(row=>row.description),['离开铺面后去找木匠。']);
  }finally{f.close();}
@@ -170,7 +176,7 @@ test('protected and unbound rows leave no changes and do not pause an establishe
   f.context.chat.push({mes:'第二段已完成。',is_user:false},{mes:'再下一楼',is_user:true});
   f.progress(5);await f.settle();
   assert.equal(f.stored.processedThroughSeq,5);
-  assert.equal(f.calls.length,4);
+  assert.equal(f.calls.length,2);
  }finally{f.close();}
 });
 
@@ -235,4 +241,75 @@ test('a paused flow raises one toast with the host timing without an open panel'
   assert.deepEqual(cleared,[1]);
   assert.equal(messages.length,2);
  }finally{stop();globalThis.toastr=original;f.close();}
+});
+
+test('burst during blocked save drains 50 stable AI replies in bounded order, including the final short interval',async()=>{
+ const seen=[];
+ const f=fixture({every:3,blockSave:true,review(input){
+   const ids=input.story.filter(t=>!t.isUser).map(t=>t.seq);
+   assert.ok(ids.length<=8);seen.push(...ids);
+   return scene(input);
+ }});
+ try{
+  await f.app.refresh();
+  f.context.chat.push({mes:'四',is_user:false},{mes:'五',is_user:false});
+  f.progress(6);
+  for(let i=0;i<30&&!f.calls.length;i++)await tick();
+  assert.equal(f.calls.length,1);
+  for(let i=7;i<=56;i++){f.context.chat.push({mes:'楼层'+i,is_user:false});f.progress(i);}
+  await tick();assert.deepEqual(seen,[3,5,6]);
+  f.gate.resolve();await f.settle();
+  assert.deepEqual(seen,[3,5,6,...Array.from({length:50},(_,i)=>i+7)]);
+  assert.equal(f.stored.processedThroughSeq,56);
+  assert.deepEqual(f.saves.map(row=>row.processedThroughSeq).filter(n=>n>1),[6,14,22,30,38,46,54,56]);
+ }finally{f.gate.resolve();f.close();}
+});
+test('an appended continuation in the same stable message sends only its new text to the reviewer',async()=>{
+ const seen=[];
+ const f=fixture({review(input){seen.push(input.story.at(-1).text);return scene(input);}});
+ try{
+  await f.app.refresh();f.progress(3);await f.settle();
+  f.context.chat[2].mes+='又送来了一封信。';f.progress(3);await f.settle();
+  f.progress(3);await f.settle();
+  assert.deepEqual(seen,['上一楼已完成。','又送来了一封信。']);
+ }finally{f.close();}
+});
+test('private narrative only reaches scene review, and missing stage coverage prevents downstream requests',async()=>{
+ for(const allowed of [false,true]){
+  const f=fixture({review(input){
+    assert.match(JSON.stringify(input),/私下藏好信/);
+    return {...scene(input),...(!allowed?{stages:[]}:{}),
+      publicQuotes:[{seq:3,quote:'藏好信',visibility:'public'},{seq:3,quote:'今晚停水',visibility:'public'}]};
+  }});
+  try{
+   f.context.chat[2].mes='甲私下藏好信。公告写着今晚停水。';
+   await f.app.refresh();f.progress(3);await f.settle();
+   if(!allowed){assert.equal(f.calls.length,0);assert.equal(f.stored.processedThroughSeq,1);continue;}
+   assert.equal(f.calls.length,2);assert.doesNotMatch(JSON.stringify(f.calls.map(r=>r.input)),/藏好信/);
+   assert.match(JSON.stringify(f.calls[0].input),/今晚停水/);
+   assert.doesNotMatch(JSON.stringify(f.calls[1].input),/今晚停水/);
+  }finally{f.close();}
+ }
+});
+
+test('a private instant requires only scene review and still commits its cursor',async()=>{
+ const f=fixture({review(input){return {...scene(input,['p']),publicQuotes:[],brief:true};}});
+ try{
+  await f.app.refresh();f.progress(3);await f.settle();
+  assert.equal(f.stored.processedThroughSeq,3);
+  assert.deepEqual(f.calls,[]);
+  const view=f.app.developmentView.value;
+  assert.equal(view.modelCalls,1);assert.equal(view.totalCalls,1);assert.equal(view.remainingCalls,0);
+ }finally{f.close();}
+});
+
+test('an offstage profile without deadlines needs only review and still advances the saved floor',async()=>{
+ const f=fixture({due:false,review:input=>({...scene(input,[],['p']),publicQuotes:[],brief:false})});
+ try{
+  await f.app.refresh();f.progress(3);await f.settle();
+  assert.equal(f.stored.processedThroughSeq,3);
+  assert.equal(f.stored.life.lastConsidered.p,undefined);
+  assert.deepEqual(f.calls,[]);
+  assert.equal(f.app.developmentView.value.modelCalls,1);
+ }finally{f.close();}
 });

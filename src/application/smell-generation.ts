@@ -4,6 +4,7 @@ import {mergeWorldPeople} from '../domain/world-foundation';
 import type {WorldSnapshot} from '../domain/world';
 import {defaultSmellSchedule,type PublicMessageRef,type SmellSchedule} from '../domain/public-messages';
 import {beginDiagnostic,recordDiagnostic,diagnosticError} from '../diagnostics/development';
+import {hasPublicQuote,narrativeEvidence} from '../simulation/story-evidence';
 import {generatePublicMessages} from '../simulation/public-messages';
 import {newId} from '../simulation/trajectory';
 
@@ -127,13 +128,16 @@ export function createSmellGeneration(input:Dependencies) {
         return;
       }
       const people=input.directory.readPeople();
-      if(people.scopeId!==scope)throw Error('等千千结准备好当前聊天，再新增消息。');
+      if(people.scopeId!==scope||!['ready','empty'].includes(people.status))throw Error('等千千结准备好当前聊天，再新增消息。');
       if(automatic)lastAttempt={scope,through};
       const world=input.world();
       diagnostic=beginDiagnostic(input.diagnostics,automatic?'smell-automatic':'smell-manual',{scopeId:scope,throughSeq:through});
       publish(scope,{message:'正在生成公开消息…'});
       const entries=await generatePublicMessages({
-        story,people:world.id===scope?mergeWorldPeople(people.people,world):people.people,protectedIds:world.id===scope?world.developmentOnstagePersonIds??[]:[],
+        story:{...story,turns:story.turns.map(turn=>({...turn,text:world.id===scope?(world.publicTurns??[])
+          .filter(row=>row.seq===turn.seq&&row.seq<=through).flatMap(row=>row.text.split('\n'))
+          .filter(quote=>quote&&hasPublicQuote(narrativeEvidence(turn.text),quote)).join('\n'):''}))},
+        people:world.id===scope?mergeWorldPeople(people.people,world):people.people,protectedIds:world.id===scope?world.developmentOnstagePersonIds??[]:[],
         recentEvents:world.id===scope && (world.simulationRanges?.at(-1)?.throughSeq??Infinity)<=through ? world.events.slice(-40) : undefined,
         channels:[...new Set([...refs,...(world.id===scope?world.publicMessageIndex??[]:[])].map(ref=>ref.medium))],
         creativeSeed:JSON.stringify([scope,through,automatic?'automatic':newId()]),

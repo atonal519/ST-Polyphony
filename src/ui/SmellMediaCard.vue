@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed} from 'vue';
-import type {PublicMessage} from '../domain/public-messages';
+import {publicMessageText,type PublicMessage} from '../domain/public-messages';
 
 const props=defineProps<{entry:PublicMessage;medium:string;recordId:string}>();
 const mediaTypes=[
@@ -28,7 +28,7 @@ const variant=computed(()=>{
 const layout=computed(()=>kind.value+'-'+variant.value);
 const longForm=computed(()=>kind.value==='feature'||kind.value==='supplement');
 const chunks=computed(()=>{
-  const paragraphs=props.entry.body.split(/\r?\n/u).map(part=>part.trim()).filter(Boolean);
+  const paragraphs=publicMessageText(props.entry).split(/\r?\n/u).map(part=>part.trim()).filter(Boolean);
   const half=['letter-c','rumor-a','rumor-b','rumor-c'].includes(layout.value);
   const firstLength=paragraphs[0]?.length??0;
   const hasLead=['newspaper-b','newspaper-c'].includes(layout.value)&&firstLength<=75

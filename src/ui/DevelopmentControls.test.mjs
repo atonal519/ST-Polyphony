@@ -15,3 +15,13 @@ test('an enabled world waits normally and running or saving shows actual progres
 test('source and world read failures take precedence over a saved enabled flag',async()=>{for(const state of [{error:'世界读取失败，请重新读取。'},{source:{status:'unavailable',message:'当前资料不可用。'}},{source:{status:'error',message:''}}]){const row=status(await render({state,view:{started:true}}));assert.equal(row.attention,true);assert.match(row.message,/暂停/);assert.match(row.message,/读取失败|资料不可用|重新读取/);}});
 test('failed, stopped, resave and reload states use attention and preserve the available action',async()=>{for(const view of [{status:'error',error:'模型请求失败，请点击百相流转重试。'},{status:'stopped',message:'已停止，可点百相流转继续。'},{status:'error',canSave:true,error:'保存失败，可重新保存。'},{status:'error',needsReload:true,error:'未收到保存确认，请重新读取确认。'}]){const html=await render({view:{started:true,...view}}),row=status(html);assert.equal(row.attention,true);assert.match(row.message,/暂停/);if(view.canSave)assert.match(html,/>重新保存<\/button>/);if(view.needsReload)assert.match(html,/>重新读取<\/button>/);if(view.error)assert.equal(html.split(view.error).length-1,1);}});
 test('waiting for materials is normal; disabled configuration has an actionable attention status',async()=>{const waiting=status(await render({view:{status:'waiting',message:'等待人物资料。'}}));assert.equal(waiting.attention,false);assert.match(waiting.message,/等待人物资料/);const html=await render({enabled:false,view:{started:true}});assert.equal(status(html).attention,true);assert.match(status(html).message,/已关闭.*设置.*启用/);assert.equal((html.match(/disabled/g)||[]).length,2);});
+
+test('world status points to the saved tavern message and does not borrow the next baseline clock',async()=>{
+ const text='星历326年4月7日 19:15';
+ const world={people:[],processedThroughSeq:7,storyTime:{text},lastHearingWindow:{id:'heard'},
+    simulationRanges:[{id:'heard',throughSeq:7,to:{text,sourceSeqs:[7]}}]};
+ const visible=async()=>status(await render({view:{started:true},state:{world}})).message;
+ assert.match(await visible(),/已处理至正文 #6 · 星历326年4月7日 19:15/);
+ world.storyTime={text:'次日清晨'};
+ assert.doesNotMatch(await visible(),/次日清晨/);
+});

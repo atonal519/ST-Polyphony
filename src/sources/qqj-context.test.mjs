@@ -53,11 +53,11 @@ test('maps stable person IDs to one batched readContext call and keeps same-name
 });
 
 test('preserves profile, state, and memory separately, including unprofiled actors and missing CSE readiness', async () => {
-  const env = makeBridge(response({ actors: [{ ...actorA, profileText: '年龄：31' }], coverage: { partial: false, cseStatus: 'not-ready' } }));
+  const env = makeBridge(response({ actors: [{ ...actorA, profileText: '- age：31\n- privateNote：不应入档\n未标注的外部文字' }], coverage: { partial: false, cseStatus: 'not-ready' } }));
   const reader = createQQJQuestionMaterialReader(env);
   const id = encodeQQJPersonId('qqj-chat', 'a');
   const result = await reader.readForQuestion({ question: '', personIds: [id], maxCharacters: 12000 });
-  assert.equal(result.materials[0].profileText, '年龄：31');
+  assert.equal(result.materials[0].profileText, '- age：31');
   assert.equal(result.materials[0].stateText, actorA.stateText);
   assert.equal(result.materials[0].memoryText, actorA.memoryText);
   assert.equal(result.coverage.cseStatus, 'not-ready');
@@ -83,7 +83,7 @@ test('distinguishes successful empty materials, waiting and bridge failures', as
 
 test('reports profile-only and router-only results without claiming there are personal memories', async () => {
   const read = async result => createQQJQuestionMaterialReader(makeBridge(result)).readForQuestion({ question: '', personIds: [encodeQQJPersonId('qqj-chat', 'a')], maxCharacters: 12000 });
-  const actor = { entityId: 'a', profileText: '仍有档案字段', stateText: '', memoryText: '', refs: [] };
+  const actor = { entityId: 'a', profileText: '- occupation：教师', stateText: '', memoryText: '', refs: [] };
   const profileOnly = await read(response({ routerText: '', actors: [actor] }));
   const routerOnly = await read(response({ actors: [{ ...actor, profileText: '' }] }));
   assert.equal(profileOnly.status, 'ready');

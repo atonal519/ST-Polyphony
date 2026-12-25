@@ -1,4 +1,4 @@
-import type { QuestionMaterialReader, QuestionMaterialRequest, QuestionMaterialRead, StoryTurn } from '../application/contracts';
+import { materialClocks,materialOrigins,type QuestionMaterialReader,type QuestionMaterialRequest,type QuestionMaterialRead,type StoryTurn } from '../application/contracts';
 import type { SourcePerson } from '../domain/source-people';
 import {recordBody,type Activity} from '../domain/world';
 import type { NpcWorldState } from '../domain/world-state';
@@ -6,7 +6,7 @@ import { isEffectiveEvent } from '../domain/world-facts';
 import {decodeQQJPersonId} from '../sources/qqj-person-id';
 import {normalizeQQJProfileText} from '../sources/qqj-profile';
 import {socialContexts} from './social-context';
-import {mentionsName,narrativeEvidence,normalizedMention} from './story-evidence';
+import {isFreshTurn,mentionsName,narrativeEvidence,normalizedMention} from './story-evidence';
 import {boundAtmospheres} from '../domain/social-circles';
 
 const chunks = <T>(items: T[]) => Array.from({length:Math.ceil(items.length/100)},(_,i)=>items.slice(i*100,i*100+100));
@@ -47,6 +47,8 @@ function termCandidates(record:Matter,bodies:string[]=[],names:string[]=[]) {
       if(next&&meaningful(next))add(word.segment+next.segment,weight+2);
     }
   }
+  // A short full phrase can still match verbatim when the segmenter splits a word.
+  if(![...candidates.keys()].some(term=>term.length>=4)&&candidates.size&&/^[\p{L}\d]{4,12}$/u.test(content))add(content,2);
   const shared=[...candidates.values()].filter(row=>row.shared).map(row=>row.term);
   return [...candidates.values()].map(row=>!row.shared&&shared.some(term=>row.term.includes(term))?{...row,score:row.score+13}:row).sort((a,b)=>b.score-a.score);
 }
@@ -66,7 +68,7 @@ export async function collectLifeMaterials(people: SourcePerson[], state: NpcWor
   let requests:QuestionMaterialRequest[];
   if (options.focusActivityIds) {
     const included=new Set(options.focusActivityIds);
-    const bodies=(options.turns??[]).filter(turn=>turn.calibrationEligible!==false&&turn.seq>(state.processedThroughSeq??0)).map(turn=>normalizedMention(narrativeEvidence(turn.text)));
+    const bodies=(options.turns??[]).filter(turn=>isFreshTurn(turn,state.processedThroughSeq??0)).map(turn=>normalizedMention(narrativeEvidence(turn.text)));
     const names=[...new Set(people.flatMap(person=>[person.displayName,...person.aliases]).map(normalizedMention).filter(name=>name.length>=2))].sort((a,b)=>b.length-a.length);
     const topics=state.activities.filter(row=>included.has(row.id)).map(row=>termCandidates(row,bodies,names).slice(0,4));
     const roundRobin=Array.from({length:4},(_,index)=>topics.flatMap(topic=>topic[index]?[topic[index]]:[])).flat();
@@ -105,7 +107,7 @@ export async function collectLifeMaterials(people: SourcePerson[], state: NpcWor
   const uniqueText=(value:string,key:string)=>{const lines=seen.get(key)??new Set<string>();seen.set(key,lines);return value.split('\n').filter(line=>{if(!line)return true;if(lines.has(line))return false;lines.add(line);return true;}).join('\n').trim();};
   const uniqueRows=<T>(rows:T[],key:string)=>{const values=seen.get(key)??new Set<string>();seen.set(key,values);return rows.filter(row=>{const id=JSON.stringify(row);if(values.has(id))return false;values.add(id);return true;});};
   const materials=ready.map(read=>{
-    return {...read,coverage:{...read.coverage,partial:read.coverage.partial||partial},routerText:uniqueText(read.routerText,'router'),materials:read.materials.map(material=>{const profileText=uniqueText(normalizeQQJProfileText(material.profileText,{includeBrief:!directoryProfiles.has(material.personId)}),`${material.personId}:profile`);return {personId:material.personId,...(profileText?{profileText}:{}),stateText:uniqueText(material.stateText,`${material.personId}:state`),memoryText:uniqueText(material.memoryText,`${material.personId}:memory`),refs:uniqueRows(material.refs,`${material.personId}:refs`),sources:uniqueRows(material.sources,`${material.personId}:sources`)};})};
+    return {...read,coverage:{...read.coverage,partial:read.coverage.partial||partial},routerText:uniqueText(read.routerText,'router'),materials:read.materials.map(material=>{const profileText=uniqueText(normalizeQQJProfileText(material.profileText,{includeBrief:!directoryProfiles.has(material.personId)}),`${material.personId}:profile`);return {personId:material.personId,[materialOrigins]:material[materialOrigins],[materialClocks]:material[materialClocks],...(profileText?{profileText}:{}),stateText:uniqueText(material.stateText,`${material.personId}:state`),memoryText:uniqueText(material.memoryText,`${material.personId}:memory`),refs:uniqueRows(material.refs,`${material.personId}:refs`),sources:uniqueRows(material.sources,`${material.personId}:sources`)};})};
   });
   return {materials,readCount:requests.length,requestedCharacters:requests.reduce((sum,r)=>sum+r.maxCharacters,0),characters:materials.reduce((sum,r)=>sum+r.routerText.length+r.materials.reduce((n,m)=>n+(m.profileText?.length??0)+m.stateText.length+m.memoryText.length,0),0)};
 }

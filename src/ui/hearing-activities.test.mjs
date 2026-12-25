@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {createServer} from 'vite';
-let server,hearingActivities,projectWorldState,applyDevelopment;test.before(async()=>{server=await createServer({configFile:false,server:{middlewareMode:true,hmr:false,ws:false},appType:'custom'});({hearingActivities}=await server.ssrLoadModule('/src/ui/hearing-activities.ts'));({projectWorldState}=await server.ssrLoadModule('/src/domain/world-state.ts'));({applyDevelopment}=await server.ssrLoadModule('/src/simulation/development.ts'));});test.after(()=>server?.close());
+let server,hearingActivities,hearingSections,projectWorldState,applyDevelopment;test.before(async()=>{server=await createServer({configFile:false,server:{middlewareMode:true,hmr:false,ws:false},appType:'custom'});({hearingActivities,hearingSections}=await server.ssrLoadModule('/src/ui/hearing-activities.ts'));({projectWorldState}=await server.ssrLoadModule('/src/domain/world-state.ts'));({applyDevelopment}=await server.ssrLoadModule('/src/simulation/development.ts'));});test.after(()=>server?.close());
 const task=(id,status='active',participantIds=['p'])=>({id,title:'同名事务',description:id,status,participantIds,sources:[]});
 const event=(id,activityId,sources=[{kind:'simulation',id:'generated',label:''}],extra={})=>({id,activityId,title:id,description:id,participantIds:[],storyTime:null,sources,...extra});
 const world={id:'scope',people:[{id:'p',name:'甲'},{id:'q',name:'乙'}],activities:[task('a')],events:[],knowledge:[]};
@@ -102,4 +102,61 @@ test('legacy hearing uses an unambiguous successful cutoff with effective progre
  assert.deepEqual(ids(state),['fresh-wait','fresh','stale-one','stale-two']);
  assert.deepEqual(ids({...state,simulationRanges:[...state.simulationRanges,savedWindow('another',8)]}),['stale-one','stale-two','fresh-wait','fresh']);
  assert.deepEqual(ids({...state,currentTimeStartedThroughSeq:undefined}),['stale-one','stale-two','fresh-wait','fresh']);
+});
+
+test('a newer main-story checkpoint supersedes old progress without erasing it from the timeline',()=>{
+ const activity={...task('goods','completed'),currentStateWindowId:'new',description:'货已送达',sources:[{kind:'chat',id:'history-floor:10'}]};
+ const past={...event('old-delivery','goods'),description:'仍在等货',simulationWindowId:'old'};
+ const value={...world,activities:[activity],events:[past],simulationRanges:[{id:'old'},{id:'new'}]};
+ const [row]=hearingActivities(value);
+ assert.equal(row.body,'货已送达。');
+ assert.equal(row.earlierProgress[0].body,'仍在等货。');
+ const next={...past,id:'done',description:'当面签收',simulationWindowId:'new'};
+ assert.equal(hearingActivities({...value,events:[past,next]})[0].body,'当面签收。');
+});
+
+test('a hearing pass shows independent experiences once, with no readings, transfers, body facts or unrelated records',()=>{
+ const independent=(id,extra={})=>event(id,null,[{kind:'simulation',id:'new'}],{participantIds:['p'],visibility:'private',...extra});
+ const value={...world,activities:[],simulationRanges:[savedWindow('old',7),savedWindow('new',9),savedWindow('taste',10,{referenceSources:[]}),savedWindow('base',11,{purpose:'baseline'})],
+  lastHearingWindow:{id:'new'},developmentOnstagePersonIds:['p'],
+  events:[independent('prior',{simulationWindowId:'old'}),independent('today'),independent('newer',{simulationWindowId:'new'}),
+   independent('message'),independent('previous'),independent('reading',{publication:{recordId:'r',entryIndex:0}}),
+   independent('taste',{simulationWindowId:'taste'}),independent('base',{simulationWindowId:'base'}),
+   independent('body',{sources:[{kind:'chat',id:'history-floor:9'}],simulationWindowId:'new'}),
+   independent('manual',{sources:[{kind:'manual',id:'hand'}],simulationWindowId:'new'}),
+   independent('invalid',{correction:{byEventId:'e',reason:''}}),independent('empty',{title:'',description:''}),
+   independent('unknown',{participantIds:['z']}),independent('loose',{activityId:'missing'}),independent('missing',{simulationWindowId:'orphan'})],
+  knowledge:[{eventId:'today',viaEventId:'message',previousViaEventId:'previous'}]};
+ const before=structuredClone(value);
+ const sections=hearingSections(value);
+ assert.deepEqual(sections.map(s=>[s.id,s.rows.map(r=>[r.body,r.floor,r.people.map(p=>p.id)])]),[
+  ['current',[['today。',8,['p']],['newer。',8,['p']]]],['echoes',[['prior。',6,['p']]]]]);
+ assert.deepEqual(value,before);
+});
+
+test('open work moves from 待续 to the current pass on progress, stays there on completion and enters 余音 next pass',()=>{
+ const row={...task('a','waiting'),currentStateWindowId:'first'};
+ const value={...world,activities:[row],events:[event('old','a',undefined,{simulationWindowId:'first'})],
+  simulationRanges:['first','quiet','next','closed','later'].map((id,i)=>savedWindow(id,2+i*2))};
+ function show(id){
+  const sections=hearingSections({...value,lastHearingWindow:{id}});
+  return sections.map(section=>[section.id,...section.rows.map(r=>[r.id,r.floor,r.body])]);
+ }
+ assert.deepEqual(show('first'),[['current',['a',1,'old。']]]);
+ assert.deepEqual(show('quiet'),[['current'],['pending',['a',1,'old。']]]);
+ value.events.push(event('advanced','a',undefined,{simulationWindowId:'next'}));
+ assert.deepEqual(show('next'),[['current',['a',5,'advanced。']]]);
+ Object.assign(row,{status:'completed',currentStateWindowId:'closed',sources:[{kind:'chat',id:'history-floor:8'}],description:'结清'});
+ assert.deepEqual(show('closed'),[['current',['a',7,'结清。']]]);
+ assert.deepEqual(show('later'),[['current'],['echoes',['a',7,'结清。']]]);
+});
+
+test('a fresh offstage checkpoint with no separate event cannot show the prior window as its new body',()=>{
+ const activity={...task('parcel','completed'),currentStateWindowId:'now',description:'包裹送到了'};
+ const saved={...world,activities:[activity],lastHearingWindow:{id:'now'},simulationRanges:[savedWindow('then',5),savedWindow('now',7)],
+  events:[event('等待包裹','parcel',undefined,{simulationWindowId:'then'})]};
+ const row=hearingSections(saved)[0].rows[0];
+ assert.equal(row.body,'包裹送到了。');
+ assert.equal(row.floor,6);
+ assert.equal(row.earlierProgress[0].body,'等待包裹。');
 });

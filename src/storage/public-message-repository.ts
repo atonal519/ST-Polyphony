@@ -38,11 +38,14 @@ export function createPublicMessageRepository(client:Pick<ReturnType<typeof crea
       return refs.flatMap((ref,index)=>{
         const data=confirmed(rows[index],ref.recordId) as {medium?:unknown;entries?:unknown}|undefined;
         if(data?.medium!==ref.medium||!Array.isArray(data.entries)||data.entries.length!==ref.count)return [];
-        const entries=data.entries.flatMap(item=>{
+        const entryIndexes:number[]=[];
+        const entries=data.entries.flatMap((item,index)=>{
           const entry=readPublicMessage(item);
-          return entry&&entry.sourceSeq<=ref.throughSeq?[entry]:[];
+          if(!entry||entry.sourceSeq>ref.throughSeq)return [];
+          entryIndexes.push(index);
+          return [entry];
         });
-        return entries.length?[{recordId:ref.recordId,entries}]:[];
+        return entries.length?[{recordId:ref.recordId,entries,...(entries.length===ref.count?{}:{entryIndexes})}]:[];
       });
     },
   };

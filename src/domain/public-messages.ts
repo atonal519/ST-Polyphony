@@ -5,10 +5,11 @@ export interface PublicMessage {
   body:string;
   sourceSeq:number;
   storyTime?:string;
+  rumor?:{observation?:string;basisEventId?:string};
 }
 export interface PublicMessageDraft extends PublicMessage {medium:string}
 export interface PublicMessageRef {medium:string;recordId:string;count:number;throughSeq:number;batchKey?:string;publishedAt?:number}
-export interface PublicMessageRecord {recordId:string;entries:PublicMessage[]}
+export interface PublicMessageRecord {recordId:string;entries:PublicMessage[];entryIndexes?:number[]}
 export interface SmellSchedule {everyReplies:number;enabledAfter:number|null}
 export const defaultSmellSchedule:SmellSchedule={everyReplies:5,enabledAfter:null};
 
@@ -45,7 +46,16 @@ export function readPublicMessage(value:unknown):PublicMessage|undefined {
   const type=field(row.type,36),source=field(row.source,80),title=field(row.title,100),body=field(row.body,1000);
   const storyTime=field(row.storyTime,100);
   if(!type||!source||!title||!body||typeof row.sourceSeq!=='number'||!Number.isSafeInteger(row.sourceSeq)||row.sourceSeq<1)return;
-  return {type,source,title,body,sourceSeq:row.sourceSeq,...(storyTime?{storyTime}:{})};
+  const observation=field(row.rumor?.observation,80);
+  const basisEventId=field(row.rumor?.basisEventId,160);
+  const rumor=row.rumor&&typeof row.rumor==='object'&&!Array.isArray(row.rumor)?(observation?{observation,...(basisEventId?{basisEventId}:{})}:{}):undefined;
+  return {type,source,title,body,sourceSeq:row.sourceSeq,...(storyTime?{storyTime}:{}),...(rumor?{rumor}:{})};
+}
+
+export function publicMessageText(entry:PublicMessage){
+  if(!entry.rumor)return entry.body;
+  const observed=entry.rumor.observation;
+  return observed?'街坊见闻 · '+observed+'\n街坊猜测 · '+entry.body:'未经证实的传闻 · '+entry.body;
 }
 export function publicMessageRefs(value:unknown):PublicMessageRef[] {
   const seen=new Set<string>();

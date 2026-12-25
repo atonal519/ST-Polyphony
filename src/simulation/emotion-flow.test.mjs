@@ -113,3 +113,16 @@ test('next taste receives the same story-time-decayed strengths in individual an
 test('a short nonempty verbatim main-story sentence can support the same-answer major assessment',()=>{
  const i=input();i.story.turns[0].text='他死了。';const r=run(i,[wind(undefined,{change:{description:'当面得知死亡事实',sourceSeqs:[2],assertedPersonIds:[],assertsUser:false,emotion:{...assessment({sadness:95},'major'),majorEvidence:{sourceSeq:2,quote:'他死了。'}}}})]);assert.equal(values(r).sadness,95);
 });
+
+test('a same-floor continuation can use a newly committed public event only once',async()=>{
+ const {updateEmotion}=await import('../domain/emotion.ts');
+ const old={values:{worry:5},severity:'ordinary',ongoing:false,throughSeq:2,stimulusRefs:['story:2']};
+ const change=(previous,refs,throughSeq=2)=>updateEmotion(previous,assessment({worry:40},'minor'),{
+   clock:null,throughSeq,refs,newChange:true,majorAllowed:false});
+ assert.equal(change(old,['story:2']).values.worry,5);
+ const next=change(old,['event:later']);
+ assert.deepEqual(next.stimulusRefs,['event:later','story:2']);
+ assert.equal(next.values.worry,13);
+ assert.deepEqual(change(next,['event:later']),next);
+ assert.deepEqual(change(next,['event:past'],1),next);
+});

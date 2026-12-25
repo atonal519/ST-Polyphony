@@ -1,7 +1,7 @@
 import type { ModelRequest, ModelRequester, StoryTurn } from '../application/contracts';
 import type { SourcePerson } from '../domain/source-people';
 import { recordBody } from '../domain/world';
-import { storyMinutes } from '../host/story-clock';
+import { isStoryClock,storyClockFrame } from '../host/story-clock';
 import type { ActivityStatus, SimulationWindow } from '../domain/world';
 import type { NpcWorldState } from '../domain/world-state';
 import { characterCount } from '../history/batches';
@@ -210,16 +210,17 @@ export function savedEndpoint(state: NpcWorldState) { return savedWindowChain(st
 
 /** Old simulation windows stored a full Gregorian range as their right-hand boundary. */
 export function boundaryClock(text: string): string | null {
-  if (storyMinutes(text) !== null) return text;
+  if (isStoryClock(text)) return text;
   const [left, right, ...extra] = text.split(' → ');
-  const start = storyMinutes(left), end = storyMinutes(right);
+  const {minutes}=storyClockFrame(right);
+  const start = minutes(left), end = minutes(right);
   return !extra.length && start !== null && end !== null && end >= start ? right : null;
 }
 
 export function savedStoryClock(state: NpcWorldState): string | null {
   const time = state.storyTime;
   if (!time) return null;
-  if (storyMinutes(time.text) !== null) return time.text;
+  if (isStoryClock(time.text)) return time.text;
   const source = time.source;
   const saved = source?.kind === 'simulation' && state.simulationRanges?.find(window => window.id === source.id);
   return saved && saved.to.text === time.text && saved.to.sourceSeqs.length ? boundaryClock(time.text) : null;

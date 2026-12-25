@@ -194,8 +194,8 @@ test('hearing status pills use legible and distinct colour pairs in both effecti
   const groups = { day: new Map(), night: new Map() };
   for (const [, night, status, ink, fill] of styles.matchAll(pairRule)) groups[night ? 'night' : 'day'].set(status, [ink, fill]);
   for (const [theme, pairs] of Object.entries(groups)) {
-    assert.deepEqual([...pairs.keys()], ['planned', 'active', 'waiting', 'completed'], theme);
-    assert.equal(new Set([...pairs.values()].map(([, fill]) => fill)).size, 4, theme);
+    assert.deepEqual([...pairs.keys()], ['experience', 'planned', 'active', 'waiting', 'completed'], theme);
+    assert.equal(new Set([...pairs.values()].map(([, fill]) => fill)).size, 5, theme);
     for (const [status, [ink, fill]] of pairs) assert.ok(contrast(rgb(ink), rgb(fill)) >= 4.5, theme + ' ' + status);
   }
 });

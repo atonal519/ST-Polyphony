@@ -1,3 +1,16 @@
+import type {WorldSnapshot} from '../domain/world';
+
+// The tavern shows zero-based message numbers. Use the last saved hearing
+// endpoint, since a later construction can already have a newer world clock.
+export function hearingPosition(world:WorldSnapshot){
+  const seq=world.processedThroughSeq;
+  if(!seq||!world.lastHearingWindow)return '';
+  const window=world.simulationRanges?.find(row=>row.id===world.lastHearingWindow?.id);
+  if(!window||window.throughSeq!==seq)return '';
+  const time=window.to?.sourceSeqs?.length&&world.storyTime?.text===window.to.text?formatStoryTime(window.to.text):'';
+  return '已处理至正文 #'+(seq-1)+(time?' · '+time:'');
+}
+
 const ISO_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|([+-])(\d{2}):(\d{2}))?$/;
 
 /** Formats explicit ISO date-time text without interpreting its timezone or changing story facts. */

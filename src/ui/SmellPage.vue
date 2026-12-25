@@ -16,7 +16,6 @@ const folderTones=new Map([['公告','notice'],['专题','feature'],['副刊','s
 const tone=(medium:string)=>folderTones.get(medium)??(/广播|电台|radio/iu.test(medium)?'radio':/传闻|rumou?r/iu.test(medium)?'rumor':'paper');
 const pageSize=8;
 const generationView=computed(()=>props.generation?.view.value);
-const generationError=computed(()=>generationView.value?.error||(!generationView.value?.busy&&generationView.value?.directoryError)||'');
 const scopeId=computed(()=>(props.generation?generationView.value?.scopeId:props.state.world.id)??null);
 const viewedNotices=shallowRef(new Map<string,string>());
 const noticeKey=(scope:string)=>'st-dollars:smell-viewed:'+scope;
@@ -62,7 +61,6 @@ const folders=computed(()=>{
 const folder=shallowRef<Folder>(),readPages=shallowRef<FiledMessage[][]>([]),page=ref(0);
 const entries=computed(()=>readPages.value.flat());
 const phase=ref<'closed'|'opening'|'open'|'closing'>('closed'),loading=ref(false),readError=ref('');
-const moving=computed(()=>phase.value==='opening'||phase.value==='closing');
 const lip=ref<HTMLButtonElement>(),scroller=ref<HTMLElement>(),surface=ref<HTMLElement>(),body=ref<HTMLElement>();
 const next=ref<HTMLButtonElement>(),retry=ref<HTMLButtonElement>();
 const cache=new Map<string,PublicMessage[]>();
@@ -119,21 +117,27 @@ async function browse(index:number){
   loading.value=false;
 }
 
-async function travel(tile:HTMLButtonElement,expanding:boolean){
-  const layer=surface.value,panel=props.panel;
-  if(!layer?.animate||!panel||window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)return;
-  const bounds=panel.getBoundingClientRect(),rect=tile.getBoundingClientRect();
+async function travel(tile:HTMLButtonElement,expanding:boolean,notice?:DOMRect){
+  const layer=surface.value;
+  if(!layer?.animate||window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)return;
+  const bounds=layer.getBoundingClientRect();
+  const rect=notice??(tile.querySelector('.bmx-smell-back')??tile).getBoundingClientRect();
   if(!bounds.width||!bounds.height||!rect.width||!rect.height)return;
-  const atTile={transform:`translate(${rect.left-bounds.left}px,${rect.top-bounds.top}px) scale(${rect.width/bounds.width},${rect.height/bounds.height})`,opacity:.84};
-  const full={transform:'none',opacity:1};
-  const motion=layer.animate(expanding?[atTile,full]:[full,atTile],{
-    duration:expanding?360:270,easing:expanding?'cubic-bezier(.16,1,.3,1)':'cubic-bezier(.4,0,.2,1)',fill:'both',
+  // Scale the actual reader uniformly. The crop opens from the pocket without stretching the text.
+  const scale=Math.min(1,rect.width/bounds.width);
+  const crop=Math.max(0,(bounds.height-rect.height/scale)/2);
+  const x=rect.left+rect.width/2-bounds.left-bounds.width/2;
+  const y=rect.top+rect.height/2-bounds.top-bounds.height/2;
+  const atTile={transform:`translate(${x}px,${y}px) scale(${scale})`,clipPath:`inset(${crop}px 0 round 24px)`,opacity:0};
+  const full={transform:'translate(0,0) scale(1)',clipPath:'inset(0px 0 round 0px)',opacity:1};
+  const motion=layer.animate([atTile,{opacity:1,offset:.35},full],{
+    duration:expanding?355:260,direction:expanding?'normal':'reverse',easing:'cubic-bezier(.3,0,.2,1)',fill:'both',
   });
   animation=motion;
   try{await motion.finished;}catch{/* Closing the panel cancels the animation. */}
   if(animation===motion){animation=undefined;motion.cancel();}
 }
-async function open(item:Folder,tile:HTMLButtonElement){
+async function open(item:Folder,tile:HTMLButtonElement,notice?:DOMRect){
   if(!props.active||!props.panel||(!props.reader&&item.count>0)||phase.value!=='closed')return;
   origin=tile;
   overview=body.value?.closest<HTMLElement>('.bmx-shell-content')??undefined;
@@ -143,24 +147,26 @@ async function open(item:Folder,tile:HTMLButtonElement){
   void browse(0);
   await nextTick();
   if(life!==ticket||!origin)return;
-  await travel(origin,true);
+  await travel(origin,true,notice);
   if(life!==ticket)return;
   phase.value='open';
   await nextTick();
   if(life===ticket)lip.value?.focus({preventScroll:true});
 }
-function openMedium(medium:string,tile:HTMLButtonElement){
+function openMedium(medium:string,tile:HTMLButtonElement,notice?:DOMRect){
   const item=folders.value.find(folder=>folder.medium===medium);
-  if(item)void open(item,tile);
+  if(item)void open(item,tile,notice);
 }
 async function close(){
   if(phase.value!=='open'&&phase.value!=='opening')return;
   request++;
   const ticket=++life;
-  animation?.cancel();
   phase.value='closing';
-  await nextTick();
-  if(origin)await travel(origin,false);
+  if(animation){
+    const motion=animation;
+    motion.reverse();
+    try{await motion.finished;}catch{/* Unmounted during reversal. */}
+  }else if(origin)await travel(origin,false);
   if(life===ticket)reset(true);
 }
 defineExpose({close});
@@ -179,15 +185,14 @@ function keydown(event:KeyboardEvent){
 
 <template>
  <section ref="body" class="bmx-page bmx-smell-page" :class="{'has-folders':active}" role="tabpanel" aria-labelledby="bmx-tab-smell">
-  <p v-if="generationView" class="bmx-page-health" :class="{healthy:!!scopeId&&!generationError&&!generationView.busy}" :role="generationError?'alert':'status'">{{ generationError || generationView.message || (scopeId ? readyLabel : '打开聊天后即可新增公开消息。') }}</p>
-  <ModuleHealth v-else :state="state" :development="development" :ready-label="readyLabel"/>
+  <ModuleHealth :generation="generationView" :state="state" :development="development" :ready-label="readyLabel"/>
   <SmellFolderHome :folders="folders" :active="active" :enabled="!!panel" :reading="folder?.medium" :scope-id="scopeId" @open="openMedium">
     <button v-if="generation" class="bmx-smell-generate" type="button" :disabled="!enabled||generationView?.busy" @click="generation.generate">
       <span aria-hidden="true">＋</span>{{ generationView?.busy?'新增中…':'新增消息' }}
     </button>
   </SmellFolderHome>
   <Teleport v-if="panel && folder" :to="panel">
-   <section id="bmx-smell-folder-view" class="bmx-smell-folder-view" :data-moving="moving ? '' : undefined" role="dialog" aria-modal="true" aria-labelledby="bmx-smell-folder-name" @keydown="keydown">
+   <section id="bmx-smell-folder-view" ref="surface" class="bmx-smell-folder-view" role="dialog" aria-modal="true" aria-labelledby="bmx-smell-folder-name" @keydown="keydown">
     <button ref="lip" class="bmx-smell-lip" type="button" :aria-label="'合上'+folder.medium" @click="close">
      <strong id="bmx-smell-folder-name">{{ folder.medium }}</strong><small>{{ folder.count }} 条</small><i aria-hidden="true"></i>
     </button>
@@ -201,7 +206,6 @@ function keydown(event:KeyboardEvent){
     <button type="button" class="bmx-smell-edge is-left" tabindex="-1" aria-label="从左侧合上" @click="close"></button>
     <button type="button" class="bmx-smell-edge is-right" tabindex="-1" aria-label="从右侧合上" @click="close"></button>
    </section>
-   <div v-show="moving" ref="surface" class="bmx-smell-motion" aria-hidden="true"></div>
   </Teleport>
  </section>
 </template>

@@ -158,6 +158,15 @@ test('FAB stores only desktop drags, restores both viewport positions, and keeps
   });
   t.after(() => fab.destroy());
   const { button } = fab;
+  assert.equal(button.getAttribute('aria-busy'), 'false');
+  fab.setBusy(true);
+  assert.equal(button.getAttribute('aria-busy'), 'true');
+  fab.setPanelOpen(true);
+  assert.equal(button.getAttribute('aria-busy'), 'true');
+  fab.setBusy(false);
+  assert.equal(button.getAttribute('aria-busy'), 'false');
+  assert.equal(button.getAttribute('aria-pressed'), 'true');
+  fab.setPanelOpen(false);
   const pos = () => [fab.host.style.left, fab.host.style.top];
   assert.deepEqual(pos(), ['150px', '175px']);
   fab.setVisible(true, false);
@@ -397,6 +406,10 @@ test('the shadow FAB uses QQJ transparent, interactive and scale-aware visual ru
   assert.match(css, /--qqj-focus-ring:calc\(2px \* var\(--qqj-ui-scale,1\)\)/);
   assert.match(css, /--qqj-motion-fast:150ms/);
   assert.match(css, /svg\{width:24px;height:24px;display:block/);
+  assert.ok(css.includes('button[aria-busy="true"]{color:var(--qqj-fab-primary);animation:qqj-fab-breathe 1.4s ease-in-out infinite;opacity:1}'));
+  assert.ok(css.includes('@keyframes qqj-fab-breathe{0%,100%{box-shadow:0 0 4px var(--qqj-fab-glow)'));
+  assert.ok(css.includes('0 0 50px var(--qqj-fab-glow)'));
+  assert.ok(css.split('@media(prefers-reduced-motion:reduce)')[1].includes('button[aria-busy="true"]{animation:none!important}'));
   assert.match(css, /@media\(prefers-reduced-motion:reduce\)\{button\{transition:none!important\}button:hover,button:active\{transform:none\}/);
 });
 
@@ -469,4 +482,62 @@ test('smell uses the same single health strip in the actual four-page layout', a
   await settle();
   assert.deepEqual(smell.querySelectorAll('[role=alert]').map(node => node.textContent), ['读取人物资料失败。']);
   assert.equal(container.querySelector('.bmx-records-notice'), null);
+});
+
+test('successful status disappears from all four pages and cannot hide a later warning',async t=>{
+  const {default:ModuleHealth}=await import('./ModuleHealth.vue');
+  const {reactive}=await import('vue');
+  const memory=createMemoryHost();
+  t.after(()=>memory.cleanup());
+  t.mock.timers.enable({apis:['setTimeout']});
+  const state=reactive({busy:false,error:'',source:{status:'ready'},world:{id:'w',people:[{id:'p'}]}});
+  const generation=reactive({scopeId:'w',message:'新增成功',error:'',directoryError:'',busy:false});
+  const development=reactive({status:'idle'});
+  const pages=await Promise.all([{}, {readyLabel:'事务已载入'}, {readyLabel:'社交圈已载入'}, {generation}]
+    .map(props=>memory.mount(ModuleHealth,{state,development,...props})));
+  const bars=()=>pages.map(({container})=>container.querySelector('.bmx-page-health'));
+  const advance=async ms=>{t.mock.timers.tick(ms);await settle();};
+  assert.ok(bars().every(bar=>bar.matches('.healthy')));
+  await advance(1900);
+  assert.ok(bars().every(bar=>!bar));
+  state.busy=generation.busy=true;await settle();await advance(2000);
+  assert.ok(bars().every(bar=>bar&&!bar.matches('.healthy')));
+  state.busy=generation.busy=false;await settle();await advance(900);
+  state.error=generation.directoryError='读取失败';await settle();await advance(2000);
+  assert.ok(bars().every(bar=>bar.props.role==='alert'));
+  state.error=generation.directoryError='';development.canSave=true;await settle();await advance(2000);
+  assert.ok(bars().slice(0,3).every(bar=>bar.textContent.includes('尚未保存')));
+  assert.equal(bars()[3],null);
+});
+
+test('local styles attach at mount, font glyphs warm before opening and never swap during a slow first read',async()=>{
+ const entry=readFileSync(new URL('../index.ts',import.meta.url),'utf8');
+ assert.match(entry,/shadow\.replaceChildren\(icons, stylesheet, container\)/);
+ assert.match(entry,/deferFont: !enabledSettings\.isEnabled\(\)/);
+ for(const slow of [true,false]){
+  const {settings,writes}=hostSettings({});
+  const host=new MemoryNode('div'),windowRef=new Events(),requests=[],loads=[];
+  host.style.removeProperty=k=>delete host.style[k];
+  windowRef.getComputedStyle=()=>({getPropertyValue:()=>''});
+  let finish;
+  const documentRef={head:new MemoryNode('head'),documentElement:{},createElement:t=>new MemoryNode(t),
+   fonts:{load:(font,text)=>{loads.push([font,text]);return new Promise(resolve=>finish=resolve);}}};
+  const controller=createAppearanceController({host,settings,windowRef,documentRef,fetchImpl:async url=>{
+   requests.push(url);return {ok:true,url,text:async()=>'@font-face{font-family:"Rounded";src:url(test.woff2)}'};
+  }});
+  await settle();
+  assert.equal(loads.length,1);
+  assert.match(loads[0][1],/百面相/);
+  assert.equal(host.style['--qqj-custom-font'],'system-ui');
+  if(slow)controller.setPanelOpen(true);
+  finish([]);await settle();
+  controller.apply();
+  if(!slow)controller.setPanelOpen(true);
+  assert.equal(host.style['--qqj-custom-font'],slow?'system-ui':'"Rounded"');
+  assert.equal(host.style['--qqj-ui-scale'],'0.85');
+  controller.setPanelOpen(false);controller.setPanelOpen(true);
+  assert.equal(host.style['--qqj-custom-font'],'"Rounded"');
+  assert.deepEqual(requests,[font387]);assert.equal(writes(),0);
+  controller.destroy();
+ }
 });

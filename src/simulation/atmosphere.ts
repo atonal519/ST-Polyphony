@@ -1,3 +1,5 @@
+import {applyCircleChanges} from './circle-life';
+import {unboundUser} from '../domain/source-people';
 import {advanceEmotion,updateEmotion,EMOTION_RULES} from '../domain/emotion';
 import {applyPresentation,presentationRequests,normalizeAtmosphereVisual,PROFILE_RELATION_INSTRUCTIONS} from '../domain/presentation';
 import type {AdvanceDependencies} from '../application/contracts';
@@ -14,7 +16,7 @@ import {focusCircles,flowFoundation,flowPeople,focusAtmospheres,circleEmotionCon
 import {selectWorldMemory} from './world-memory';
 import {encodePersonReferences} from '../models/person-references';
 import {socialContexts,resolveCircleReference,atmosphereCircleReference,atmosphereFitsCircle,circleLabel,circleTitle,setTasteCircleSettings} from '../domain/social-circles';
-import {hasPublicQuote,narrativeEvidence,privateProse} from './story-evidence';
+import {hasPublicQuote,narrativeEvidence,privateProse,readPublicCue} from './story-evidence';
 import {returnedIdentity} from './returned-identity';
 import {JSON_OUTPUT_RULES} from './json';
 
@@ -32,12 +34,20 @@ visual可选{temperature:"cold|neutral|warm",rhythm:"calm|flowing|agitated"}，�
 
 export interface ReferenceNormalization {key:string|null;part?:string;field:string;kind:'alias'|'discard-auxiliary';from:unknown;to?:string}
 export interface AtmosphereResult {state:NpcWorldState;changed:boolean;changedAtmospheres:number;stages:SceneStage[];boundaryRejections:BoundaryRejection[];rejections:Array<{key:string|null;part?:string;reason:string}>;referenceNormalizations:ReferenceNormalization[];foundationRejections:Array<{kind:string;key:string|null;reason:string}>}
-type AtmosphereInput=DevelopmentInput&{prepared:DevelopmentPreparation;foundationRefs?:Map<string,string>};
+type AtmosphereInput=DevelopmentInput&{review?:import('./scene-review').SceneReview;prepared:DevelopmentPreparation;foundationRefs?:Map<string,string>};
 const equal=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
 
 function tasteSelection(input:DevelopmentInput,prepared:DevelopmentPreparation) {
   const {focus,worldSettings}=prepared;
   const circles=focusCircles(input.people,input.state,focus);
+  // A public interaction can arrive after the last atmosphere pass, outside the next scene's focus.
+  const lastWindow=input.state.lastHearingWindow?.id;
+  const fresh=lastWindow?input.state.events.filter(e=>e.simulationWindowId===lastWindow&&!e.correction&&readPublicCue(e)):[];
+  if(focus&&fresh.length){
+    for(const c of focusCircles(input.people,input.state)){
+      if(!circles.some(row=>row.id===c.id)&&fresh.some(e=>e.participantIds.filter(id=>c.personIds.includes(id)).length>=2))circles.push(c);
+    }
+  }
   const memory=focus?input.state.events:selectWorldMemory(input.people,input.state).events;
   const affected=focus&&new Set(focus.personIds);
   const carried=effectiveAtmospheres(input.state).map(row=>{const emotion=row.sources.some(source=>source.kind==='manual')?row.emotion:advanceEmotion(row.emotion,prepared.currentClock);return emotion?{...row,emotion}:row;});
@@ -64,6 +74,7 @@ function tasteSelection(input:DevelopmentInput,prepared:DevelopmentPreparation) 
     const members=new Set(circle.personIds);
     const eligible=memory.filter(event=>!event.correction&&event.visibility!=='private'&&!privateProse.test(recordBody(event))&&new Set(event.participantIds.filter(id=>members.has(id))).size>=2);
     const direct=eligible.filter(event=>!affected||event.participantIds.some(id=>affected.has(id)));
+    for(const event of eligible)if(fresh.includes(event))publicIds.add(event.id);
     for(const event of affected?[...direct.slice(-2),...eligible.filter(row=>supported.has(row.id)).slice(-2)]:eligible)publicIds.add(event.id);
   }
   const events=memory.filter(event=>publicIds.has(event.id));
@@ -114,7 +125,7 @@ export function atmosphereContext(input:DevelopmentInput,prepared:DevelopmentPre
   };
 }
 
-export async function generateAtmosphere(input:DevelopmentInput&{prepared?:DevelopmentPreparation;dependencies:AdvanceDependencies;signal?:AbortSignal;diagnostic?:DiagnosticTrace}):Promise<AtmosphereResult> {
+export async function generateAtmosphere(input:DevelopmentInput&{review?:import('./scene-review').SceneReview;publicStages?:SceneStage[];onQuiet?:()=>void;prepared?:DevelopmentPreparation;dependencies:AdvanceDependencies;signal?:AbortSignal;diagnostic?:DiagnosticTrace}):Promise<AtmosphereResult> {
   input.signal?.throwIfAborted();const prepared=input.prepared??await prepareDevelopment(input);
   const view=tasteSelection(input,prepared);
   const focused=prepared.focus&&new Set(prepared.focus.personIds);
@@ -124,7 +135,50 @@ ${JSON_OUTPUT_RULES}
 顶层结构如下。没有可确认的变化时保留空数组，quietReason 写具体缘由。
 {"stages":[],"atmosphereUpdates":[],"circleNameUpdates":[],"foundation":{"people":[],"groups":[],"relations":[]},"presentationUpdates":[],"quietReason":""}
 返回前核对场段的 key、sourceSeqs、onstagePersonIds 和 offstagePersonIds。只引用输入给出的楼号和人物。每条风向的 circleRef 必须能对应输入圈子或本答声明的圈子，新增变化补齐场段、断言主体和公开依据。`;
-  const response=await input.dependencies.model.request({task:'atmosphere',instructions,input:{...atmosphereContext(input,prepared,view),presentationRequests:presentationRequests(input.people.filter(person=>!focused||focused.has(person.id)),input.state.developmentPresentation)},signal:input.signal,diagnostic:input.diagnostic});
+  const context=atmosphereContext(input,prepared,view);
+  const corrected=new Set(list(input.review?.calibration?.eventCorrections).map(r=>r.eventId));
+  const publicEvents=view.events.flatMap(event=>{
+    const description=readPublicCue(event);
+    return description&&!corrected.has(event.id)?[{id:event.id,description,participantIds:event.participantIds}]:[];
+  });
+  const visibleStory=context.changes.story.filter(turn=>turn.text.trim());
+  const publicInput={
+    foundationPendingPersonIds:context.foundationPendingPersonIds,initial:input.initial,throughSeq:context.throughSeq,changes:{...context.changes,story:visibleStory,sourceContract:{
+      storySeqs:visibleStory.map(t=>t.seq),calibrationSeqs:visibleStory.filter(t=>t.calibrationEligible!==false).map(t=>t.seq),
+      eventIds:publicEvents.map(e=>e.id)}},stages:input.publicStages,
+    background:{
+      circleEmotions:context.background.circleEmotions,people:input.people.map(p=>({id:p.id,name:p.displayName})),
+      circles:view.circles.map(c=>({id:c.id,personIds:c.personIds,name:c.name})),
+      atmospheres:view.atmospheres.map(({id,personIds,circleRef,emotion})=>({id,personIds,circleRef,values:emotion?.values})),
+      events:publicEvents,
+    },
+    foundationReferences:context.foundationReferences.filter(r=>r.entityKind==='relation'||r.entityKind==='group').map(({id,entityId,entityKind})=>({id,entityId,entityKind})),
+    emotionRules:EMOTION_RULES
+  };
+  const latest=input.state.lastHearingWindow?.id;
+  const newCue=latest&&publicEvents.some(e=>view.events.some(row=>row.id===e.id&&row.simulationWindowId===latest)&&
+    view.circles.some(circle=>e.participantIds.filter(id=>circle.personIds.includes(id)).length>=2&&
+      !view.atmospheres.some(wind=>wind.circleRef===circle.id&&(wind.basisEventIds.includes(e.id)||wind.emotion?.stimulusRefs.includes('event:'+e.id)))));
+  const quiet=input.publicStages&&!newCue&&!visibleStory.length;
+  if(quiet){
+    input.onQuiet?.();
+    recordDiagnostic(input.diagnostic,'skipped',{module:'olfaction',reason:'no-new-public-evidence'});
+  }
+  const raw=quiet?{atmosphereUpdates:[],circleNameUpdates:[],quietReason:'没有新的公开依据，按故事时间自然回落。'}:
+    await input.dependencies.model.request({task:'atmosphere',
+    instructions:input.publicStages?instructions+'\n本批已经核对场段，沿用 stages。仅据给出的公开原句和经历改变风向。只有明确的公开身份可依原句补入人物基础，必须给出 sourceSeqs。不得扩写私事。':instructions,
+    input:input.publicStages?publicInput:{...context,presentationRequests:presentationRequests(input.people.filter(person=>!focused||focused.has(person.id)),input.state.developmentPresentation)},signal:input.signal,diagnostic:input.diagnostic});
+  let response:unknown=raw;
+  if(input.publicStages){
+    const parsed=responseObject(raw),data=asObject(parsed.atmosphere)??parsed;
+    if(!['foundation','atmosphereUpdates','circleNameUpdates','quietReason'].some(key=>Object.hasOwn(data,key)))
+      throw Error('圈子氛围结果无法读取，请重新更新。');
+    const visible=new Set(publicInput.background.events.map(e=>e.id));
+    view.events=view.events.filter(e=>visible.has(e.id));
+    view.suppliedEvents=view.events;
+    response={stages:input.publicStages,presentationUpdates:input.review?.presentationUpdates,atmosphereUpdates:data.atmosphereUpdates,circleNameUpdates:data.circleNameUpdates,quietReason:data.quietReason,
+      foundation:{people:[...(input.review?.traits??[]),...list(data.foundation?.people).filter(p=>Array.isArray(p.sourceSeqs)&&p.sourceSeqs.some((seq:number)=>input.story.turns.some(t=>t.seq===seq&&!!t.text.trim()&&(p.id||typeof p.name==='string'&&!!p.name&&t.text.includes(p.name)))))],groups:list(data.foundation?.groups),relations:list(data.foundation?.relations)}};
+  }
   input.signal?.throwIfAborted();recordDiagnostic(input.diagnostic,'apply-started');
   try{const result=applyAtmosphere({...input,prepared},response,view);recordDiagnostic(input.diagnostic,'applied',{atmosphereCount:result.state.developmentAtmospheres?.length??0,changedAtmospheres:result.changedAtmospheres,backgroundChanged:result.changed,foundationRejections:result.foundationRejections.slice(0,24),atmosphereRejections:result.rejections.slice(0,24),boundaryRejectionCount:result.boundaryRejections.length,referenceNormalizationCount:result.referenceNormalizations.length});return result;}
   catch(error){recordDiagnostic(input.diagnostic,'apply-failed',diagnosticError(error));throw error;}
@@ -161,7 +215,7 @@ export function applyAtmosphere(input:AtmosphereInput,response:unknown,view=tast
   const original=new Map(effectiveAtmospheres(input.state).map(row=>[row.id,row]));
   const current=new Map([...original].map(([id,row])=>{const emotion=row.sources.some(source=>source.kind==='manual')?row.emotion:advanceEmotion(row.emotion,input.prepared.currentClock);return [id,emotion?{...row,emotion}:row];}));
   const publicEvents=view.events,validEvents=new Set(publicEvents.map(event=>event.id));
-  const eligible=new Set(input.story.turns.filter(turn=>turn.calibrationEligible!==false).map(turn=>turn.seq));
+  const eligible=new Set(input.story.turns.filter(turn=>turn.calibrationEligible!==false&&turn.text.trim()).map(turn=>turn.seq));
   const publicQuote=(sourceSeq:unknown,quote:unknown)=>{
     if(typeof sourceSeq!=='number'||!eligible.has(sourceSeq)||typeof quote!=='string'||!quote.trim())return false;
     const floor=input.story.turns.find(turn=>turn.seq===sourceSeq&&!turn.isUser);
@@ -239,7 +293,7 @@ export function applyAtmosphere(input:AtmosphereInput,response:unknown,view=tast
         else if(guard===value&&!background&&(!segmented||!Object.hasOwn(row,'assertsUser'))){invalid=true;break;}
       }
       if(invalid){reject('subjects',part);continue;}
-      if(assertsUser||[...subjects].some(id=>input.people.some(person=>person.id===id&&person.specialRole==='user'))){reject('story-user',part);continue;}
+      if(assertsUser||[...subjects].some(id=>input.people.some(person=>person.id===id&&unboundUser(person)))){reject('story-user',part);continue;}
       const constrained={...row,...value,assertedPersonIds:[...subjects],assertsUser};
       // A supplied stage is a real constraint, including when a child defaults to known background.
       const stages=segmented?guards.filter(guard=>Object.hasOwn(guard,'stageKey')):[constrained];
@@ -283,7 +337,8 @@ export function applyAtmosphere(input:AtmosphereInput,response:unknown,view=tast
     const visual=normalizeAtmosphereVisual(row.visual)??old?.visual;
     let emotion=old?.emotion;
     // A valid change assessment wins over background; invalid optional fields keep the usable earlier part.
-    for(const part of accepted)if(part.emotion)emotion=updateEmotion(emotion?{...emotion,throughSeq:old?.emotion?.throughSeq??null}:undefined,{...asObject(part.emotion),publicBasis:asObject(part.emotion)?.publicBasis??part.description},{clock:input.prepared.currentClock,throughSeq:input.story.throughSeq,refs:[...part.sourceSeqs.filter(seq=>seq>(old?.emotion?.throughSeq??input.state.processedThroughSeq??0)).map(seq=>'story:'+seq),...part.eventIds.filter(id=>{const event=publicEvents.find(event=>event.id===id),window=input.state.simulationRanges?.find(window=>window.id===event?.simulationWindowId);return window&&window.throughSeq>(old?.emotion?.throughSeq??input.state.processedThroughSeq??0)&&window.throughSeq<=(input.story.throughSeq??0);}).map(id=>'event:'+id)],newChange:part.part==='change'&&(part.sourceSeqs.length>0||part.eventIds.length>0),majorAllowed:part.majorAllowed,ongoingBasis:part.ongoingBasis,affinityAllowed:part.affinityAllowed});
+    for(const part of accepted)if(part.emotion)emotion=updateEmotion(emotion?{...emotion,throughSeq:old?.emotion?.throughSeq??null}:undefined,{...asObject(part.emotion),publicBasis:asObject(part.emotion)?.publicBasis??part.description},{clock:input.prepared.currentClock,throughSeq:input.story.throughSeq,refs:[...part.sourceSeqs.filter(seq=>seq>(old?.emotion?.throughSeq??input.state.processedThroughSeq??0)).map(seq=>'story:'+seq),...part.eventIds.filter(id=>{const event=publicEvents.find(event=>event.id===id),window=input.state.simulationRanges?.find(window=>window.id===event?.simulationWindowId);return window&&(window.throughSeq>(old?.emotion?.throughSeq??input.state.processedThroughSeq??0)||
+       window.throughSeq===(old?.emotion?.throughSeq??input.state.processedThroughSeq)&&!old?.basisEventIds.includes(id)&&!old?.emotion?.stimulusRefs.includes('event:'+id))&&window.throughSeq<=(input.story.throughSeq??0);}).map(id=>'event:'+id)],newChange:part.part==='change'&&(part.sourceSeqs.length>0||part.eventIds.length>0),majorAllowed:part.majorAllowed,ongoingBasis:part.ongoingBasis,affinityAllowed:part.affinityAllowed});
     const title=titleFor(circleRef,proposal);
     const summary={...(circleRef?{circleRef}:{}),...(visual?{visual}:{}),...(emotion?{emotion}:{}),title,personIds:[...new Set(personIds)],description:[...new Set(accepted.map(part=>part.description))].join('\n\n'),basisEventIds:[...new Set(accepted.flatMap(part=>part.eventIds))],basisMaterialRefs:[...new Set(accepted.flatMap(part=>part.materialRefs))],sourceSeqs:[...new Set(accepted.flatMap(part=>part.sourceSeqs))]};
     const comparable=(value:DevelopmentAtmosphere)=>({... (value.visual?{visual:value.visual}:{}),...(value.emotion?{emotion:value.emotion}:{}),circleRef:value.circleRef,title:value.title,personIds:value.personIds,description:value.description,basisEventIds:value.basisEventIds,basisMaterialRefs:value.basisMaterialRefs??[],sourceSeqs:value.sourceSeqs??[]});
@@ -294,8 +349,9 @@ export function applyAtmosphere(input:AtmosphereInput,response:unknown,view=tast
   }
   const frame=input.prepared.creativeFrame??selectCreativeFrame(input.state.scopeId,input.prepared.currentClock,input.state.developmentCreativeFrame);
   const storedFrame={key:frame.key,version:frame.version,recipeId:frame.recipeId};
-  const renamed=renamedFoundation!==input.state.foundation;
-  const state={...input.state,...(renamed?{foundation:renamedFoundation}:{}),developmentCreativeFrame:storedFrame,developmentAtmospheres:[...current.values()],developmentPresentation:applyPresentation(input.people,input.state.developmentPresentation,data.presentationUpdates)};
+  const reviewedFoundation=applyCircleChanges(renamedFoundation,input.review?.circleChanges??[]);
+  const renamed=reviewedFoundation!==input.state.foundation;
+  const state={...input.state,...(renamed?{foundation:reviewedFoundation}:{}),developmentCreativeFrame:storedFrame,developmentAtmospheres:[...current.values()],developmentPresentation:applyPresentation(input.people,input.state.developmentPresentation,data.presentationUpdates)};
   const changedAtmospheres=[...new Set([...original.keys(),...current.keys()])].filter(id=>!equal(original.get(id),current.get(id))).length;
   return {state,changedAtmospheres,changed:foundationChanged||renamed||!equal(state.developmentPresentation,input.state.developmentPresentation??[])||!equal(state.developmentAtmospheres,input.state.developmentAtmospheres??[])||!equal(storedFrame,input.state.developmentCreativeFrame),stages:boundary.stages,boundaryRejections:[...personBoundaryRejections,...boundary.rejected],rejections,referenceNormalizations,foundationRejections};
 }

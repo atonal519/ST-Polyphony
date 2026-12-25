@@ -155,46 +155,64 @@ test('folder tiles and unread shortcuts use the same reader, cache and close pat
   }finally{f.host.cleanup();}
 });
 
-test('the overview folds the same lid and moves the same paper along the reference path',async()=>{
+test('the upright folders keep their tabs and pages, retarget in flight and open in sequence',async()=>{
   const f=await fixture(390,false);
   try{
     const callbacks=new Map();
     let frameId=0;
     f.host.viewport.requestAnimationFrame=callback=>{const id=++frameId;callbacks.set(id,callback);return id;};
     f.host.viewport.cancelAnimationFrame=id=>callbacks.delete(id);
+    const start=performance.now();
     const frame=async now=>{
-      assert.equal(callbacks.size,1);
-      const [id,callback]=callbacks.entries().next().value;
-      callbacks.delete(id);callback(now);
+      assert.ok(callbacks.size,'motion is still scheduled');
+      const batch=Array.from(callbacks.values());
+      callbacks.clear();
+      for(const callback of batch)callback(start+now);
       await settle();
     };
-    const paper=f.button('纸媒'),radio=f.button('广播'),sheet=radio.querySelector('.bmx-smell-peek');
-    const lid=radio.querySelector('.bmx-smell-lid');
-    assert.ok(lid,'the folder has a separate folding lid');
-    const style=node=>node.props.style;
-    const near=(a,b)=>assert.ok(Math.abs(a-b)<.00001,String(a)+' ≠ '+String(b));
-    near(style(paper)['--bmx-folder-scale'],1.1);
-    near(parseFloat(style(paper).left),144/(374*.64)*100);
-    near(parseFloat(style(paper).top),268/601*100);
-    near(style(paper)['--bmx-folder-unfold'],1);
-    near(style(radio)['--bmx-folder-scale'],.68);
-    near(style(radio)['--bmx-folder-unfold'],0);
+    const paper=f.button('纸媒'),radio=f.button('广播'),sheet=radio.querySelector('.leaf.first');
+    const tab=radio.querySelector('.index-tab');
+    assert.ok(tab&&sheet&&radio.querySelector('.front-frost'));
+    assert.ok(radio.querySelector('.leaf.second'));
+    const value=(tile,key)=>parseFloat(tile.props.style['--bmx-folder-'+key]);
+    const center=value(paper,'x'),scale=value(paper,'scale');
+    assert.equal(value(paper,'y'),50);
+    assert.equal(paper.props.style['--lift'],1);
+    assert.ok(scale>value(radio,'scale'));
+    assert.equal(radio.props.style['--tip'],0);
     paper.fire('keydown',{key:'ArrowRight'});
-    await settle();await frame(0);await frame(240);
-    const t=1-.5/.73,midScale=.81-.13*.5+.29*t*t*(3-2*t);
-    near(style(radio)['--bmx-folder-scale'],midScale);
-    near(style(paper)['--bmx-folder-scale'],midScale);
-    near(style(radio)['--bmx-folder-unfold'],.5);
-    near(style(paper)['--bmx-folder-unfold'],.5);
-    assert.ok(parseFloat(style(paper).top)<parseFloat(style(radio).top));
-    assert.ok(parseFloat(style(radio).left)<144/(374*.64)*100);
-    assert.equal(radio.querySelector('.bmx-smell-peek'),sheet);
-    assert.equal(radio.querySelector('.bmx-smell-lid'),lid);
-    assert.equal(lid.parent,radio);
-    await frame(480);
-    near(style(radio)['--bmx-folder-scale'],1.1);
-    near(style(radio)['--bmx-folder-unfold'],1);
-    assert.equal(radio.querySelector('.bmx-smell-lid'),lid);
+    await settle();await frame(0);await frame(40);await frame(80);
+    const middle=value(radio,'y');
+    assert.ok(middle>50&&middle<70);
+    for(const tile of [radio,paper]){
+      assert.ok(value(tile,'scale')<scale);
+      assert.ok(value(tile,'x')<center);
+    }
+    assert.ok(value(paper,'y')<middle);
+    assert.ok(paper.props.style['--lift']<1);
+    assert.equal(radio.props.style['--lift'],0);
+    f.deck().fire('wheel',{deltaY:100,timeStamp:81});
+    await settle();
+    assert.equal(value(radio,'y'),middle);
+    assert.equal(f.active(),f.button('公告'));
+    await frame(96);
+    assert.ok(value(radio,'y')<middle);
+    f.deck().fire('wheel',{deltaY:-100,timeStamp:97});
+    await settle();
+    assert.equal(f.active(),radio);
+    let frontBeforePaper=false,staggered=false;
+    for(let now=112;callbacks.size&&now<=1100;now+=16){
+      await frame(now);
+      const style=radio.props.style;
+      if(style['--tip']>0&&style['--leaf']===0)frontBeforePaper=true;
+      if(style['--leaf']>0&&style['--lift']===0)staggered=true;
+    }
+    assert.ok(frontBeforePaper&&staggered);
+    assert.equal(value(radio,'scale'),scale);
+    assert.equal(radio.props.style['--lift'],1);
+    assert.equal(paper.props.style['--tip'],0);
+    assert.equal(radio.querySelector('.leaf.first'),sheet);
+    assert.equal(radio.querySelector('.index-tab'),tab);
     assert.equal(callbacks.size,0);
     assert.deepEqual(f.calls,[]);
   }finally{f.host.cleanup();}
@@ -233,12 +251,12 @@ test('six folders stay openable when empty and the arc wraps with neighbors on b
     const folders=f.container.querySelectorAll('.bmx-smell-folder');
     assert.deepEqual(folders.map(node=>node.props['data-medium']),['传闻','纸媒','广播','公告','专题','副刊']);
     for(let index=0;index<folders.length;index++){
-      const tile=f.active(),top=parseFloat(tile.props.style.top);
+      const tile=f.active(),top=parseFloat(tile.props.style['--bmx-folder-y']);
       const neighbors=folders.filter(node=>node!==tile&&node.props['data-offstage']===undefined);
-      assert.equal(neighbors.filter(node=>parseFloat(node.props.style.top)<top).length,2);
-      assert.equal(neighbors.filter(node=>parseFloat(node.props.style.top)>top).length,2);
-      assert.ok(tile.querySelector('.bmx-smell-lid'));
-      assert.equal(tile.querySelector('.bmx-smell-peek'),null);
+      assert.equal(neighbors.filter(node=>parseFloat(node.props.style['--bmx-folder-y'])<top).length,2);
+      assert.equal(neighbors.filter(node=>parseFloat(node.props.style['--bmx-folder-y'])>top).length,2);
+      assert.ok(tile.querySelector('.index-tab'));
+      assert.equal(tile.querySelector('.paper-set'),null);
       assert.match(tile.props['aria-label'],/0 条/);
       tile.fire('click');
       await settle();
@@ -286,4 +304,51 @@ test('a touch drag beginning in the right blank area can change folders',async()
     assert.equal(f.active()?.props['data-medium'],'广播');
     assert.deepEqual(f.calls,[]);
   }finally{f.host.cleanup();}
+});
+test('folder hover leaves the medium and theme colors intact',()=>{
+  const css=readFileSync(new URL('./smell-media.css',import.meta.url),'utf8');
+  assert.match(css,/\.bmx-window \.bmx-smell-folder\{[^}]*-webkit-tap-highlight-color:transparent/);
+  assert.doesNotMatch(css,/\.bmx-smell-folder:(?:hover|active)[^{]*\{[^}]*--(?:pigment|tint|skin|core):/);
+});
+
+test('a quick flick coasts further than a held drag and reduced motion disables coasting',async()=>{
+  for(const [reduced,release,expected] of [[false,55,'公告'],[false,250,'广播'],[true,55,'广播']]){
+    const f=await fixture(320,reduced);
+    try{
+      const canvas=f.container.querySelector('.bmx-smell-folders');
+      canvas.fire('pointerdown',{clientX:280,clientY:310,timeStamp:0});
+      canvas.fire('pointermove',{clientX:280,clientY:170,timeStamp:50});
+      canvas.fire('pointerup',{clientX:280,clientY:170,timeStamp:release});
+      await settle();
+      assert.equal(f.active().props['data-medium'],expected);
+      assert.deepEqual(f.calls,[]);
+    }finally{f.host.cleanup();}
+  }
+});
+
+test('closing during opening reverses the actual reader from its current position',async()=>{
+  const f=await fixture(390,false);
+  const prototype=MemoryNode.prototype;
+  const {promise,resolve}=Promise.withResolvers();
+  let reversed=0,animations=0;
+  prototype.animate=function(){
+    assert.equal(this.props.id,'bmx-smell-folder-view');
+    animations++;
+    return {finished:promise,reverse(){reversed++;},cancel(){}};
+  };
+  try{
+    const tile=f.button('广播');
+    tile.fire('click');
+    await settle();
+    assert.ok(f.dialog()?.querySelector('.bmx-smell-sheet'));
+    f.dialog().querySelector('.bmx-smell-lip').fire('click');
+    await settle();
+    assert.equal(animations,1);
+    assert.equal(reversed,1);
+    resolve();
+    await settle();
+    assert.equal(f.dialog(),null);
+    assert.equal(f.host.documentRef.activeElement,tile);
+    assert.equal(f.active(),f.button('纸媒'));
+  }finally{delete prototype.animate;f.host.cleanup();}
 });

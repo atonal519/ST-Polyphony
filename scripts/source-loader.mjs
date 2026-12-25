@@ -3,7 +3,8 @@ import {registerHooks} from 'node:module';
 import {existsSync,readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import ts from 'typescript';
-const root=new URL('../',import.meta.url).href;
+// Dependencies under the plugin directory use Node's own CommonJS resolution.
+const root=new URL('../src/',import.meta.url).href;
 registerHooks({
  resolve(specifier,context,next){
   if(specifier.startsWith('.')&&context.parentURL?.startsWith(root)){

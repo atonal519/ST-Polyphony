@@ -1,12 +1,13 @@
+import {unboundUser} from '../domain/source-people';
 import type {StoryTurn} from '../application/contracts';
 import type {SourcePerson} from '../domain/source-people';
 import type {NpcWorldState} from '../domain/world-state';
 import {isEffectiveEvent} from '../domain/world-facts';
-import {storyMinutes} from '../host/story-clock';
+import {storyClockFrame} from '../host/story-clock';
 import {developmentGate} from './life-rhythm';
 import {matterTerms} from './life-materials';
 import {savedStoryClock,savedWindowChain} from './trajectory';
-import {mentionsName,narrativeEvidence,normalizedMention,uniqueStoryNames} from './story-evidence';
+import {isFreshTurn,mentionsName,narrativeEvidence,normalizedMention,uniqueStoryNames} from './story-evidence';
 import {historyFactSeqs} from './fact-sources';
 
 export interface FlowFocus {
@@ -21,7 +22,7 @@ export interface FlowFocus {
 /** These are leads for the current request. The same model answer still owns scene and intent. */
 export function selectFlowFocus(people: SourcePerson[], state: NpcWorldState, turns: StoryTurn[], endClock: string | null, cameraIds: string[] = []): FlowFocus {
   const processed = state.processedThroughSeq ?? 0;
-  const fresh = turns.filter(turn => turn.calibrationEligible !== false && turn.seq > processed);
+  const fresh = turns.filter(turn => isFreshTurn(turn,processed));
   const bodies = fresh.map(turn => ({seq: turn.seq, text: normalizedMention(narrativeEvidence(turn.text))}));
   const possibleNames=uniqueStoryNames(people.map(person=>({id:person.id,names:[person.displayName,...person.aliases]})));
   const hits = new Map<string, Set<number>>();
@@ -44,11 +45,12 @@ export function selectFlowFocus(people: SourcePerson[], state: NpcWorldState, tu
   }
 
   const directory = new Map(people.map(person => [person.id, person]));
-  const protectedIds = new Set([...(state.developmentOnstagePersonIds ?? []), ...cameraIds, ...people.filter(person => person.specialRole === 'user').map(person => person.id)]);
+  const protectedIds = new Set([...(state.developmentOnstagePersonIds ?? []), ...cameraIds, ...people.filter(person => unboundUser(person)).map(person => person.id)]);
   const active = new Map(people.filter(person => !protectedIds.has(person.id)).map(person => [person.id, developmentGate(state, [person], endClock)]));
-  const start = storyMinutes(savedStoryClock(state)), end = storyMinutes(endClock);
+  const {minutes}=storyClockFrame(endClock);
+  const start = minutes(savedStoryClock(state)), end = minutes(endClock);
   const newActiveArrangements = new Set((state.developmentArrangements ?? []).filter(row => {
-    const from = storyMinutes(row.from), to = storyMinutes(row.to);
+    const from = minutes(row.from), to = minutes(row.to);
     return start !== null && end !== null && from !== null && to !== null && row.kind === 'active'
       && row.sourceSeqs?.length && start < from && from <= end && to > from;
   }).map(row => row.personId));

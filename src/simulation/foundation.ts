@@ -1,3 +1,4 @@
+import {readClimate} from './circle-life';
 import type {SourcePerson} from '../domain/source-people';
 import type {NpcWorldState} from '../domain/world-state';
 import type {SourceRef,SimulationWindow} from '../domain/world';
@@ -207,7 +208,10 @@ export function applyFoundation(input:{people:SourcePerson[];state:NpcWorldState
   if(!old&&(!row.key||refs.has(row.key)||typeof row.name!=='string'||!row.name.trim()||!Array.isArray(row.members)&&!(options.construction&&typeof row.description==='string'&&row.description.trim()))){reject('group',row,'fields');continue;}
   const nextMembers=(old?.members??[]).map(member=>({...member}));
   members.forEach((member,index)=>{const personId=memberIds[index],active=nextMembers.find(m=>m.personId===personId&&!m.toWindowId);if(member.status==='left'){if(active)active.toWindowId=window.id;}else if(active){if(typeof member.role==='string'&&active.role!==member.role){active.toWindowId=window.id;nextMembers.push({personId,role:member.role,fromWindowId:window.id});}}else nextMembers.push({personId,...(typeof member.role==='string'?{role:member.role}:{}),fromWindowId:window.id});});
-  const id=old?.id??newId();groups.set(id,{...old,id,name:typeof row.name==='string'?row.name.trim():old!.name,description:typeof row.description==='string'?row.description:old?.description??'',members:nextMembers,sources,basisEventIds:basisFor(row,old),establishedWindowId:old?.establishedWindowId??window.id,currentStateWindowId:window.id});if(typeof row.key==='string')refs.set(row.key,id);accepted++;
+  const id=old?.id??newId();const group:SocialGroup={...old,id,name:typeof row.name==='string'?row.name.trim():old!.name,description:typeof row.description==='string'?row.description:old?.description??'',members:nextMembers,sources,basisEventIds:basisFor(row,old),establishedWindowId:old?.establishedWindowId??window.id,currentStateWindowId:window.id};
+  if(old&&(old.description!==group.description||JSON.stringify(old.members)!==JSON.stringify(nextMembers))){delete group.climate;delete group.signals;}
+  if(options.construction){const climate=readClimate(row.climate,group,resolve);if(climate)group.climate=climate;}
+  groups.set(id,group);if(typeof row.key==='string')refs.set(row.key,id);accepted++;
  }
  for(const item of list(data.relations)) {
   submitted++;const row=returnedIdentity(item,relations);if(!row){reject('relation',item,'identity');continue;}
