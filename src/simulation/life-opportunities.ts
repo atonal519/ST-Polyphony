@@ -43,7 +43,7 @@ export function encounterRoll(input:Round,ids:string[],kind:string,probability:n
   return {roll,limit,outcome};
 }
 
-type KnownContact={personId:string;circles?:number[];familiar?:boolean;taskOnly?:string};
+type KnownContact={personId:string;circles?:number[];familiar?:boolean;taskOnly?:string;approach?:string;history?:{meetings:number;received:number}};
 type OpportunityInput={
   seed:string;groups?:number[];contacts:KnownContact[];plans:Intention[];preferred:Set<string>;
   mood:{circle?:number;values:EmotionValues}[];
@@ -65,12 +65,16 @@ export function contactOpportunity(view:OpportunityInput){
   const recentlyAsked=new Set(view.sent.slice(-2).map(s=>s.toPersonId));
   const peers=new Map<string,number>();
   if(!priority)for(const contact of view.contacts){
-    if(recentlyAsked.has(contact.personId)||view.recent.has(contact.personId)||contact.taskOnly)continue;
+    if(contact.approach==='避开'||recentlyAsked.has(contact.personId)||view.recent.has(contact.personId)||contact.taskOnly)continue;
     const group=contact.circles?.find(id=>view.groups?.includes(id)&&(view.working||view.waiting||view.mood.some(m=>m.circle===id)));
     if(group!==undefined)peers.set(contact.personId,group);
   }
   const weights=view.contacts.map(contact=>{
     let weight=view.preferred.has(contact.personId)?4:contact.familiar?2:1;
+    // Familiarity affects whom one might ask, never the fact or label of a tie.
+    if(contact.history)weight*=1+Math.min(3,contact.history.meetings+contact.history.received)*0.15;
+    if(contact.approach==='主动')weight*=1.5;
+    if(contact.approach==='避开')weight=0;
     for(const row of view.mood){
       if(!row.circle||!contact.circles?.includes(row.circle))continue;
       const v=row.values;
@@ -85,6 +89,7 @@ export function contactOpportunity(view:OpportunityInput){
   const reason=view.newReport?'回应口信':priority?'主动联络':view.waiting?'询问或转托':view.working?'协作或交接':'日常往来';
   const roll=1+Math.floor(draw()*100);
   const limit=priority?100:view.waiting?85:peers.size?(view.working?80:60):view.working?65:view.personal?55:40;
+  if(!priority&&!weights.some(c=>c.weight>0))return;
   if(roll>limit)return {reason,roll,limit};
   let cursor=draw()*weights.reduce((sum,c)=>sum+c.weight,0);
   const toPersonId=priority??(weights.find(c=>(cursor-=c.weight)<0)??weights[0]).contact.personId;

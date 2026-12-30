@@ -79,6 +79,13 @@ export function createPanelGeometryController({ panel, dragHandle, resizeHandle,
     const visual = viewport?.visualViewport;
     const view = { left: Number(visual?.offsetLeft) || 0, top: Number(visual?.offsetTop) || 0,
       ...viewportSize(Number(visual?.width) > 0 ? visual.width : viewport?.innerWidth, Number(visual?.height) > 0 ? visual.height : viewport?.innerHeight) };
+    // 收起键盘时偏移有时比可视高度晚更新。保留缩放后能实际平移的范围。
+    if (!isDesktop()) {
+      view.width = Math.min(view.width, viewport.innerWidth);
+      view.height = Math.min(view.height, viewport.innerHeight);
+      view.left = clamp(view.left, 0, viewport.innerWidth - view.width);
+      view.top = clamp(view.top, 0, viewport.innerHeight - view.height);
+    }
     return view;
   };
   const positionInView = (view, width, height, saved = null) => {
@@ -187,7 +194,7 @@ export function createPanelGeometryController({ panel, dragHandle, resizeHandle,
   const onPointerUp = event => { if (gesture && matchingPointer(event)) finish({ persist: true }); };
   const onPointerCancel = event => { if (gesture && matchingPointer(event)) finish(); };
 
-  const restore = () => {
+  const layout = () => {
     finish();
     if (!panel) return;
     const desktop = isDesktop();
@@ -215,17 +222,54 @@ export function createPanelGeometryController({ panel, dragHandle, resizeHandle,
     panel.style.top = `${position.top}px`;
     panel.style.left = `${position.left}px`; panel.style.right = 'auto';
   };
-  const onViewportChange = event => {
+  const isEditable = element => element?.isContentEditable || !element?.readOnly && (element?.tagName === 'TEXTAREA'
+      || element?.tagName === 'INPUT' && ['text', 'search', 'url', 'tel', 'email', 'password', 'number'].includes(element.type));
+  const onViewportChange = () => {
     const focused = panel?.getRootNode?.()?.activeElement;
-    const editing = focused?.isContentEditable || !focused?.readOnly && (focused?.tagName === 'TEXTAREA'
-      || focused?.tagName === 'INPUT' && ['text', 'search', 'url', 'tel', 'email', 'password', 'number'].includes(focused.type));
-    if (!isDesktop() && event?.type !== 'orientationchange' && panel?.contains?.(focused) && editing) return;
-    restore();
+    if (!isDesktop() && panel?.contains?.(focused) && isEditable(focused)) return;
+    layout();
   };
+
+  // 开窗、切回页面和键盘收起时，部分 WebView 在最后一个视口事件后才更新尺寸。
+  const checks = new Set();
+  const cancelChecks = () => {
+    for (const timer of checks) viewport.clearTimeout(timer);
+    checks.clear();
+  };
+  const mobileOpen = () => !isDesktop() && !panel.ownerDocument?.hidden && panel.parentElement?.getAttribute('aria-hidden') !== 'true';
+  const settleMobile = () => {
+    cancelChecks();
+    if (!mobileOpen() || !viewport?.setTimeout) return;
+    for (const delay of [80, 400]) {
+      const timer = viewport.setTimeout(() => {
+        checks.delete(timer);
+        if (mobileOpen()) onViewportChange();
+      }, delay);
+      checks.add(timer);
+    }
+  };
+  const restore = () => {
+    layout();
+    settleMobile();
+  };
+  const onResume = () => {
+    if (!mobileOpen()) return;
+    onViewportChange();
+    settleMobile();
+  };
+  const onFocusOut = event => {
+    if (isEditable(event.target)) settleMobile();
+  };
+  // 主题变换可能移动 fixed 包含块而不触发 resize 或 scroll。
+  const observer = viewport?.IntersectionObserver && new viewport.IntersectionObserver(entries => {
+    if (mobileOpen() && entries.some(entry => entry.boundingClientRect.height && entry.intersectionRatio < 1)) onViewportChange();
+  }, { threshold: 1 });
+  observer?.observe(panel);
   const bindings = [
     [dragHandle, 'pointerdown', onDragDown], [dragHandle, 'pointermove', onDragMove], [dragHandle, 'pointerup', onPointerUp], [dragHandle, 'pointercancel', onPointerCancel], [dragHandle, 'lostpointercapture', onPointerCancel],
     [resizeHandle, 'pointerdown', onResizeDown], [resizeHandle, 'pointermove', onResizeMove], [resizeHandle, 'pointerup', onPointerUp], [resizeHandle, 'pointercancel', onPointerCancel], [resizeHandle, 'lostpointercapture', onPointerCancel],
-    [viewport, 'resize', onViewportChange], [viewport, 'scroll', onViewportChange], [viewport, 'orientationchange', onViewportChange],
+    [viewport, 'resize', onViewportChange], [viewport, 'scroll', onViewportChange], [viewport, 'orientationchange', restore],
+    [panel, 'focusout', onFocusOut], [viewport, 'pageshow', onResume], [panel?.ownerDocument, 'visibilitychange', onResume],
     [viewport?.visualViewport, 'resize', onViewportChange], [viewport?.visualViewport, 'scroll', onViewportChange],
   ];
   for (const [target, name, listener] of bindings) target?.addEventListener?.(name, listener);
@@ -235,6 +279,8 @@ export function createPanelGeometryController({ panel, dragHandle, resizeHandle,
     cancelGesture: () => finish(),
     destroy() {
       finish();
+      cancelChecks();
+      observer?.disconnect();
       for (const [target, name, listener] of bindings) target?.removeEventListener?.(name, listener);
     },
   };

@@ -38,7 +38,7 @@ export function foundationPersonalityPendingPersonIds(people:SourcePerson[],stat
  return people.filter(person=>!hasManualDisposition(person)&&!known.get(person.id)?.disposition?.trim()).map(person=>person.id);
 }
 export {foundationReferences} from '../domain/world-foundation';
-function hasSeparatePersonRecord(state:NpcWorldState, providerId:string, stableId:string) {
+export function hasSeparatePersonRecord(state:NpcWorldState, providerId:string, stableId:string) {
  const foundation=state.foundation;
  return Boolean(
   foundation?.people.some(row=>row.id===providerId||row.id!==stableId&&row.qqjPersonId===providerId)
@@ -181,7 +181,7 @@ export function applyFoundation(input:{people:SourcePerson[];state:NpcWorldState
     if(old&&Object.keys(row).every(key=>['id','key','disposition','sourceIds','sources','sourceSeqs','basisEventIds','stageKey','assertedPersonIds','assertsUser'].includes(key)))continue;
    }
   }
-  const binding=old?.qqjPersonId??external?.qqjPersonId??(external&&decodeQQJPersonId(external.id)?external.id:undefined)??provider?.id;
+  const binding=old?.qqjPersonId??(external?.inferredProvider?undefined:external?.qqjPersonId)??(external&&decodeQQJPersonId(external.id)?external.id:undefined)??provider?.id;
   // A focused field update preserves the evidence behind the rest of the saved foundation.
   const comparedOwnProfile=options.static&&options.suppliedSources&&window.referenceSources&&external&&
     sources.every(source=>source.kind==='plugin')&&sources.some(source=>source.id===external.source.id)&&
@@ -233,5 +233,8 @@ export function applyFoundation(input:{people:SourcePerson[];state:NpcWorldState
  }
  if(options.construction&&submitted&&!accepted)throw new Error('本次世界基础资料的来源或归属未能确认，尚未保存，可重新世界构建。');
  const foundation:WorldFoundation={throughSeq:input.story.throughSeq??0,windowId:options.construction?window.id:previous?.windowId??window.id,people:[...people.values()],groups:[...groups.values()],relations:[...relations.values()],...(context.size||previous?.context?{context:[...context.values()]}:{})};
- return {foundation,people:mergeWorldPeople(input.people,{foundation}),refs,accepted,submitted,rejections};
+ // Previously stored but deliberately absent directory rows remain historical.
+ const previousIds=new Set(previous?.people.map(p=>p.id));
+ const available=foundation.people.filter(row=>!previousIds.has(row.id)||live.has(row.id)||(row.qqjPersonId&&live.has(row.qqjPersonId)));
+ return {foundation,people:mergeWorldPeople(input.people,{foundation:{...foundation,people:available}}),refs,accepted,submitted,rejections};
 }

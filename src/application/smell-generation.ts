@@ -2,6 +2,7 @@ import {readonly,shallowRef} from 'vue';
 import type {ConfigService,ControllerDependencies,PeopleDirectoryReader,PublicMessageRepository,QuestionMaterialReader,StoryInput} from './contracts';
 import {mergeWorldPeople} from '../domain/world-foundation';
 import type {WorldSnapshot} from '../domain/world';
+import type {SourcePerson} from '../domain/source-people';
 import {defaultSmellSchedule,type PublicMessageRef,type SmellSchedule} from '../domain/public-messages';
 import {beginDiagnostic,recordDiagnostic,diagnosticError} from '../diagnostics/development';
 import {hasPublicQuote,narrativeEvidence} from '../simulation/story-evidence';
@@ -33,6 +34,7 @@ interface Dependencies {
   createModelRequester:ControllerDependencies['createModelRequester'];
   diagnostics?:ControllerDependencies['diagnostics'];
   world():WorldSnapshot;
+  currentPeople?(source:ReturnType<PeopleDirectoryReader['readPeople']>):SourcePerson[];
 }
 
 const blank=(scopeId:string|null,schedule=defaultSmellSchedule):SmellGenerationView=>({scopeId,schedule,refs:[],busy:false,message:'',error:'',directoryError:''});
@@ -137,7 +139,7 @@ export function createSmellGeneration(input:Dependencies) {
         story:{...story,turns:story.turns.map(turn=>({...turn,text:world.id===scope?(world.publicTurns??[])
           .filter(row=>row.seq===turn.seq&&row.seq<=through).flatMap(row=>row.text.split('\n'))
           .filter(quote=>quote&&hasPublicQuote(narrativeEvidence(turn.text),quote)).join('\n'):''}))},
-        people:world.id===scope?mergeWorldPeople(people.people,world):people.people,protectedIds:world.id===scope?world.developmentOnstagePersonIds??[]:[],
+        people:world.id===scope?input.currentPeople?.(people)??mergeWorldPeople(people.people,world,people.temporaryIds):people.people,protectedIds:world.id===scope?world.developmentOnstagePersonIds??[]:[],
         recentEvents:world.id===scope && (world.simulationRanges?.at(-1)?.throughSeq??Infinity)<=through ? world.events.slice(-40) : undefined,
         channels:[...new Set([...refs,...(world.id===scope?world.publicMessageIndex??[]:[])].map(ref=>ref.medium))],
         creativeSeed:JSON.stringify([scope,through,automatic?'automatic':newId()]),

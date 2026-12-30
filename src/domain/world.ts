@@ -14,6 +14,9 @@ export interface StoryTime {
 }
 
 export interface Person {
+  specialRole?: string;
+  hasSavedAvatar?: true;
+  nonPersonProfile?: true;
   id: string;
   name: string;
   aliases?: string[];

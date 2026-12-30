@@ -317,7 +317,9 @@ test('joint wire has a dedicated contract and a one-sided invented location does
    assert.match(messages[0].content,/共同互动/);
    assert.deepEqual(req.jointParticipantIds,['P1','P2']);
    assert.equal(req.personal,undefined);assert.equal(req.plans,undefined);assert.equal(req.media,undefined);
-   assert.doesNotMatch(JSON.stringify(req),/蓝瓷瓶|有封信|私下收好信|私念/);
+   assert.deepEqual(req.sharedMessages,[{fromPersonId:'P1',toPersonId:'P2',claim:'有封信'}]);
+   assert.equal(req.confirmedVisit,undefined);
+   assert.doesNotMatch(JSON.stringify(req),/蓝瓷瓶|私下收好信|私念/);
    return JSON.stringify(missed?{events:[],quietReason:'没能见上面'}:{
     events:[{key:'e1',participantIds:['P1'],description:'信在抽屉里，等人来取。'}],
     activities:[{key:'a1',participantIds:['P1'],description:'在店里等待',status:'active'}]});
@@ -691,6 +693,7 @@ test('notification, personal choice, meeting and closing the original matter all
  });
  await step('11:03',input=>{
   if(input.people.length===1)return;
+  assert.equal(input.confirmedVisit,true);
   assert.equal(input.sharedMessages[0].claim,'十一点来小卖店取信');
   assert.doesNotMatch(JSON.stringify(input),/暗格|私念/);
   return {events:[{key:'exchange',participantIds:input.jointParticipantIds,description:'两人在店里碰面，信件已当面交清。'}]};
@@ -1467,4 +1470,102 @@ test('a cross-month jump runs one batch and delivers only addressed words after 
  assert.equal(recipient.reports.at(-1).claim,'周末取件');
  assert.doesNotMatch(JSON.stringify(recipient),/蓝瓷瓶|查收回信/);
  assert.doesNotMatch(JSON.stringify(personalView(f,{actors:[f.people[1]]})),/周末取件|查收回信/);
+});
+
+test('mutual contacts share only their delivered words, never a third party, pending mail or a visit guarantee',()=>{
+ const f=fixture(),actors=f.people.slice(0,2);
+ f.state.events.push({id:'reply',participantIds:['b'],description:'本人私事',sources:[]},
+  {id:'via',participantIds:['b','a'],description:'乙回复甲：知道了',sources:[]},
+  {id:'other',participantIds:['b','c'],description:'乙告诉丙：楼下见',sources:[]});
+ f.state.knowledge.push({personId:'a',fromPersonId:'b',reason:'知道了',eventId:'reply',viaEventId:'via',sources:[]},
+  {personId:'c',fromPersonId:'b',reason:'楼下见',eventId:'reply',viaEventId:'other',sources:[]});
+ f.state.life={intentions:{},seenMedia:{},lastConsidered:{},inTransit:[{
+  fromPersonId:'a',toPersonId:'b',eventId:'secret',route:'mail',as:'direct',remaining:10,claim:'未送达'}]};
+ const view=()=>personalView(f,{actors,bilateral:true});
+ assert.deepEqual(view().sharedMessages.map(m=>m.claim).sort(),['有封信','知道了'].sort());
+ assert.equal(view().chance,personalView(f,{actors}).chance);
+ assert.doesNotMatch(JSON.stringify(view()),/楼下见|本人私事|蓝瓷瓶|未送达/);
+ assert.equal(personalView(f,{actors,outcome:'照面'}).sharedMessages,undefined);
+ assert.equal(personalView(f,{actors:f.people,bilateral:true}).sharedMessages,undefined);
+ f.scene.calibration={knowledgeCorrections:[{personId:'b',eventId:'reply'}]};
+ assert.deepEqual(view().sharedMessages.map(m=>m.claim),['有封信']);
+ f.state.knowledge[0].correction={treatment:'retained-report',reason:'已修正'};
+ assert.equal(view().sharedMessages,undefined);
+});
+
+test('posted mail is bound to the actual handoff, not a copied sentence or a past letter',async()=>{
+ const f=fixture('a');
+ const rows=[
+  ['将单据交信使出发。',undefined],
+  ['写第三封急件交信使带回，嘱其尽快。',undefined],
+  ['写下便笺，询问货期，托商行渠道转交。','写下便笺，托商行渠道转交。'],
+  ['听说行会昨日发出的公文尚未送达，决定回信表示愿意帮忙。',undefined],
+  ['收到此前发出的通知。','发出'],
+  ['回函交信使送往码头。','回函交信使送往城门。'],
+  ['写回信，盖印交驿卒送往码头。','写回信，盖印，交驿卒送往码头'],
+  ['叫来骑兵交代驿站转递。','叫来骑兵交代驿站转递给邻居'],
+ ];
+ const out=await runLifeTurn(f,options(async()=>({
+  events:rows.map(([description],i)=>({participantIds:['a'],key:'e'+i,description})).concat([
+   {participantIds:['a'],key:'bad',kind:'dispatch',description:'错件交信使带回。'},
+   {participantIds:['a'],key:'dup',kind:'dispatch',description:'又一次交信使出发。'},
+   {participantIds:['a'],key:'independent',description:'整理物品。'}]),
+  deliveries:rows.map(([,dispatchQuote],i)=>({eventId:'e'+i,toPersonId:'c',route:'mail',minutes:10,claim:'消息'+i,dispatchQuote})).concat([
+   {eventId:'bad',toPersonId:'nobody',route:'mail',minutes:5,claim:'错人'},
+   {eventId:'dup',toPersonId:'c',route:'mail',minutes:0,claim:'无效时间'}])
+ })));
+ assert.deepEqual(out.state.life.inTransit.map(m=>m.claim),['消息0','消息1','消息2','消息6','消息7']);
+ const written=out.state.events.map(e=>e.description).join(' ');
+ assert.match(written,/整理物品/);assert.match(written,/决定回信/);
+ assert.doesNotMatch(written,/错件|又一次|送往城门|回函交信使送往码头/);
+ assert.equal(out.state.knowledge.length,1);
+ for(const m of out.state.life.inTransit)assert.ok(out.state.events.some(e=>e.id===m.eventId));
+});
+
+test('an unbound delivery cannot close a job or leave a sent event, unrelated actions survive',async()=>{
+ const f=fixture('a');
+ const out=await runLifeTurn(f,options(async()=>({
+   activities:[{id:'hide',status:'completed',description:'口信已送出。',participantIds:['a']}],
+   events:[{key:'note',activityId:'hide',participantIds:['a'],description:'交仆从放到书房案头。'},
+     {key:'solo',participantIds:['a'],description:'煮了一碗面。'}],
+   deliveries:[{eventId:'secret',toPersonId:'c',claim:'周日来。',route:'drop',minutes:30}],
+ })));
+ assert.equal(out.state.activities.find(a=>a.id==='hide').status,'active');
+ assert.equal(out.state.life.inTransit,undefined);
+ assert.equal(out.state.events.length,3);
+ assert.equal(out.state.events.at(-1).description,'煮了一碗面。');
+});
+
+test('a pending reply about a previously issued document cannot turn into an outbound letter',async()=>{
+ const f=fixture('a');
+ f.state.events.push({id:'reply',participantIds:['a'],description:'得知商行上周发出的文书未到，决定回信表示愿意帮忙。',sources:[]});
+ f.state.life={lastConsidered:{},intentions:{},seenMedia:{},inTransit:[{
+   fromPersonId:'a',toPersonId:'c',eventId:'reply',route:'mail',as:'direct',remaining:0,claim:'我去询问。'}]};
+ const out=await runLifeTurn(f,options(async({input})=>{
+   assert.doesNotMatch(JSON.stringify(input.sent),/我去询问/);return {quietReason:'平静'};
+ }));
+ assert.equal(out.state.knowledge.length,1);
+ assert.equal(out.state.life.inTransit,undefined);
+ assert.equal(f.state.life.inTransit.length,1);
+});
+
+
+test('confirmed temporary people pause otherwise valid sealed mail without sending it or restoring revoked letters',async()=>{
+  const {mailFor}=await import('./life-mail.ts');
+  for(const hidden of ['a','c']){
+    const f=fixture();
+    const letter={fromPersonId:'a',toPersonId:'c',eventId:'secret',claim:'保密便条',route:'mail',as:'direct',remaining:10};
+    f.people=f.people.filter(person=>person.id!==hidden);
+    f.state.foundation.people.push({id:hidden,qqjPersonId:'external:'+hidden});
+    f.state.life={intentions:{},lastConsidered:{},seenMedia:{},inTransit:[letter]};
+    for(const [temporaryIds,invalid,expected] of [[[],false,0],[[hidden],false,1],[['external:'+hidden],false,1],[[hidden],true,0]]){
+      const events=[],knowledge=[];
+      const state=invalid?{...f.state,events:[]}:f.state;
+      const mail=mailFor({...f,state,temporaryIds},events,knowledge);
+      const queued=mail.finish(state,new Map());
+      assert.deepEqual(queued,expected?[letter]:[]);
+      assert.deepEqual(events,[]);
+      assert.deepEqual(knowledge,[]);
+    }
+  }
 });

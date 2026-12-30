@@ -3,6 +3,8 @@ import {actorGroups,profileRoutines} from './circle-life';
 import {groupFeeling} from '../domain/circle-climate';
 import type {SourcePerson} from '../domain/source-people';
 import {seededRandom} from '../vendor/gouhua-vectors/draw';
+import {list} from './trajectory';
+import {scheduleSocial,socialSettings,socialState} from './social-opportunities';
 import {placeKeys,overlap,encounterRoll,type Stop} from './life-opportunities';
 import {scheduleClock} from '../host/story-clock';
 import {mergeLifeRhythm,awakeSummary,withoutRests} from './life-rhythm';
@@ -45,11 +47,13 @@ export function planLife(input:Round){
     const from=minutes(row.from),to=minutes(row.to);
     return row.kind==='active'&&from!==null&&to!==null&&to>from?[{id:row.personId,from,to}]:[];
   });
-  function awake(ids:string[],spans=freeSpans(ids)){
-    return awakeSummary(spans,ids.map(id=>({
+  function awake(ids:string[],spans=freeSpans(ids),daytime=false){
+    const windows=ids.map(id=>({
       hours:state.developmentRoutines?.find(row=>row.personId===id)?.activeHours,
       active:active.filter(row=>row.id===id),
-    })));
+    }));
+    if(daytime&&windows.some(w=>!w.hours?.length))windows.push({hours:[[8,20]],active:[]});
+    return awakeSummary(spans,windows);
   }
   function available(ids:string[],appointment:number|null=null){
     if(!elapsedMinutes)return !ids.some(id=>restingAt(id,end??start));
@@ -66,10 +70,12 @@ export function planLife(input:Round){
   const obligations=new Set<string>();
   const contacts=new Map<string,Map<string,Intention>>();
   const places=new Map<string,Stop[]>(),placeKey=placeKeys(input);
-  const actualGroups=new Set(actorGroups(people,state,[]).map(c=>c.entityId));
+  const current=socialState(input);
+  const groups=actorGroups(people,current,[]);
+  const actualGroups=new Set(groups.map(c=>c.entityId));
   const members=new Set(people.map(p=>p.id));
   const names=uniqueStoryNames(people.map(p=>({id:p.id,names:[p.displayName,...p.aliases]})));
-  const {pairs:routines,blocked}=profileRoutines(people,state,names);
+  const {pairs:routines,blocked}=profileRoutines(people,current,names);
   for(const group of state.foundation?.groups??[]){
     if(!actualGroups.has(group.id))continue;
     for(const pair of group.climate?.routines??[]){
@@ -83,7 +89,8 @@ export function planLife(input:Round){
       routines.push({group,pair});
     }
   }
-  const regulars=new Set(routines.flatMap(({pair})=>pair.personIds));
+  const social=socialSettings(people.filter(canAct),groups,placeKey);
+  const regulars=new Set([...routines.flatMap(({pair})=>pair.personIds),...social.flatMap(s=>s.members)]);
   const stats={routineCandidates:0,routineMatches:0,places:0,withoutPeer:0,unavailable:0,privateTarget:0,separateTime:0,notReady:0,noBudget:0,
     overlaps:0,missed:0,matched:0,calendar:0,bilateral:0,shared:0};
   const rolls:{actorIds:string[];roll:number;limit:number;outcome:string}[]=[];
@@ -127,6 +134,15 @@ export function planLife(input:Round){
   const ready=new Set<string>(),personalBasis=new Map<string,{reason:string;selfDirected:boolean}>();
   const quietStreak:Record<string,number>={};
   const priority=new Map<string,number>();
+  // A substantive exchange may be considered privately in an ordinary slot.
+  // Don't create a pending task or trigger a request for a glance or a miss.
+  const revokedEvents=new Set(list(scene.calibration?.eventCorrections).map(c=>c.eventId));
+  const revokedClaims=list(scene.calibration?.knowledgeCorrections);
+  const exchanges=new Set(state.events.filter(e=>!e.correction&&!e.sighting&&e.participantIds.length>1&&
+    !revokedEvents.has(e.id)).map(e=>e.id));
+  const reflect=new Set(state.knowledge.filter(k=>!k.correction&&!k.viaEventId&&k.reason==='本人参与此次交流。'&&
+    state.life?.reviewEvent?.[k.personId]===k.eventId&&exchanges.has(k.eventId)&&!revokedClaims.some(r=>r.eventId===k.eventId&&r.personId===k.personId))
+    .map(k=>k.personId));
   const eligible=people.filter(p=>{
     if(!canAct(p))return false;
     const id=p.id,fields=p.foundationFields;
@@ -137,13 +153,14 @@ export function planLife(input:Round){
     const revisit=plans.some(plan=>plan.review==='considered');
     const initiative=hasDetail(fields?.interests)||hasDetail(fields?.motivations);
     const personal=work.some(a=>a.participantIds.length===1);
-    if(personal||intention||revisit||initiative){
+    const followUp=soloNext.has(id)&&reflect.has(id);
+    if(personal||intention||revisit||initiative||followUp){
       personalBasis.set(id,{
-        reason:personal?'未结事务':intention?'个人意向':revisit?'回顾待办':'兴趣或动机',
-        selfDirected:!personal&&!intention&&!revisit,
+        reason:personal?'未结事务':intention?'个人意向':revisit?'回顾待办':followUp?'回顾交往':'兴趣或动机',
+        selfDirected:!personal&&!intention&&!revisit&&!followUp,
       });
     }else soloNext.delete(id);
-    const cadence=work.some(a=>a.status==='active')?45:intention?90:work.length||revisit?180:initiative?240:regulars.has(id)?180:0;
+    const cadence=work.some(a=>a.status==='active')?45:intention?90:work.length||revisit||followUp?180:initiative?240:regulars.has(id)?180:0;
     const quiet=Math.min(2,nonnegative(state.life?.quietStreak?.[id]));
     if(cadence&&quiet)quietStreak[id]=quiet;
     const previous=nonnegative(state.life?.opportunityMinutes?.[id]);
@@ -199,7 +216,7 @@ export function planLife(input:Round){
       if(ordinary?(!ready.has(id)||soloNext.has(id)||!!plan.at):!plan.at)continue;
       if(plan.place&&other.place&&(!placeKey(plan.place)||placeKey(plan.place)!==placeKey(other.place)))continue;
       stats.bilateral++;
-      return take({actors:[p,peer],encounter:'这段时间有联系上的机会，也可能错过',
+      return take({actors:[p,peer],bilateral:true,encounter:'双方都有联络意向，能否实际联系仍未确定，不预设见面或赴约',
         plans:new Map([[p.id,plan],[id,other]])},'双向联络');
     }
     return false;
@@ -224,8 +241,8 @@ export function planLife(input:Round){
     stats.unavailable++;return false;
   }).sort((a,b)=>ranked.get(a.personId)!-ranked.get(b.personId)!));
   stats.withoutPeer=meetings.filter(rows=>rows.length&&rows.every(s=>s.personId===rows[0].personId)).length;
+  const tried=new Set<string>();
   function meet(timed:boolean,budget:number){
-    const tried=new Set<string>();
     for(const stops of meetings)for(const [i,a] of stops.entries()){
       if(assigned.has(a.personId)||tried.has(a.personId))continue;
       for(let j=i+1;j<stops.length;j++){
@@ -293,7 +310,6 @@ export function planLife(input:Round){
   remaining=meet(false,remaining);
   // A regular contact uses an ordinary slot. Never reroll a visit that failed
   // above or put somebody in two places on the strength of a job title.
-  const tried=new Set<string>();
   const reserved=new Set(eligible.filter(p=>state.life?.intentions[p.id]?.some(plan=>{
     const at=planMinute(plan);
     return !plan.review&&!!plan.place&&(at===null||end!==null&&at<=end);
@@ -324,11 +340,26 @@ export function planLife(input:Round){
       stats.routineMatches++;remaining--;
     }
   }
+  const inferred=scheduleSocial({
+    round:input,settings:social,remaining:elapsedMinutes?remaining:0,end,minutes,format,eligible:byId,ready,blocked,tried,take,rolls,
+    busy:id=>assigned.has(id)||soloNext.has(id)||reserved.has(id)||contacts.has(id)||obligations.has(id),
+    age:id=>opportunityMinutes[id]??0,
+    mood:(groupId,ids)=>{
+      const group=state.foundation?.groups.find(g=>g.id===groupId);
+      const v=group&&groupFeeling(group,state.events,scene.currentClock??undefined,ids,corrected).values;
+      return ((v?.affinity??0)-(v?.aversion??0))/400;
+    },
+    common:ids=>awake(ids,freeSpans(ids),true).last,
+    recent:ids=>latest.some(e=>ids.every(id=>e.participantIds.includes(id))),
+  });
+  remaining-=inferred.used;
   for(const p of normal){
     if(!remaining)break;
     const basis=personalBasis.get(p.id);
     if(basis&&take({actors:[p],selfDirected:basis.selfDirected},basis.reason))remaining--;
   }
   const ordinary=new Set(normal.map(p=>p.id));
-  return {jobs,opportunityMinutes,ordinaryCarry,quietStreak,ordinary,stats,rolls};
+  return {jobs,opportunityMinutes,ordinaryCarry,quietStreak,ordinary,rolls,socialAttempts:inferred.clocks,
+    stats:{...stats,socialCandidates:inferred.attempts,socialMisses:inferred.missed,
+      socialMeetings:inferred.used-inferred.proposals,proposals:inferred.proposals}};
 }

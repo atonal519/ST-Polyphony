@@ -29,7 +29,7 @@ const smell=props.dependencies.publicMessages&&history?createSmellGeneration({
   getSchedule:props.enabledSettings.getSmellSchedule,setSchedule:props.enabledSettings.saveSmellSchedule,enabled:props.enabledSettings.isEnabled,
   frontier:completedStorySeq,repliesDue:hasCompletedStoryReplies,
   readStory:(scope,through)=>history.readStoryHistory({scopeId:scope,fromSeq:Math.max(1,through-8),readyThroughSeq:through,stableOnly:true}),
-  directory:props.dependencies.directory,materials:props.materialReader,config:props.config,createModelRequester:props.dependencies.createModelRequester,
+  directory:props.dependencies.directory,currentPeople:controller.readCurrentPeople,materials:props.materialReader,config:props.config,createModelRequester:props.dependencies.createModelRequester,
   diagnostics:props.dependencies.diagnostics,world:()=>controller.state.value.world as ControllerState['world'],
 }):undefined;
 const injectHearing=ref(props.enabledSettings.hearingInjectionEnabled());

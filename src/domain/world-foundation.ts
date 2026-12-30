@@ -1,5 +1,5 @@
 import type {SourceRef,WorldEvent} from './world';
-import type {SourcePerson} from './source-people';
+import {hasNonPersonIdentity,type SourcePerson} from './source-people';
 import type {PresentationSource} from './presentation';
 export interface FoundationFields {identity:string;motivations:string;disposition:string;interests:string;life:string}
 export interface FoundationPerson extends FoundationFields {id:string;name:string;aliases:string[];qqjPersonId?:string;specialRole?:string;sources:SourceRef[];basisEventIds?:string[];establishedWindowId:string;currentStateWindowId:string}
@@ -24,12 +24,14 @@ function currentFoundationFields(seed:FoundationPerson,person:CurrentProfile|und
 /** Legacy public summaries follow the live profile; accepted construction remains local, with manual clears first. */
 export function foundationForInput(foundation:WorldFoundation|undefined,people:Array<{id:string;name?:string;displayName?:string;aliases?:string[];description:string;identityDescription?:string;profileMaterialProvided?:boolean;presentationSource?:PresentationSource;manualProfile?:Record<string,string>}>):WorldFoundation|undefined {
  if(!foundation)return undefined;const live=new Map(people.map(person=>[person.id,person]));
- return {...foundation,people:foundation.people.map(seed=>{const person=live.get(seed.id);return {...seed,...currentFoundationFields(seed,person),name:person?.displayName??person?.name??seed.name,aliases:person?.aliases??seed.aliases,...(person?.profileMaterialProvided&&!hasAcceptedSource(seed)?{identity:person.identityDescription??'',motivations:'',disposition:person.presentationSource?.personality??'',interests:'',life:''}:{})};}),groups:foundation.groups.map(({climate,signals,...group})=>group),relations:foundation.relations};
+ return {...foundation,people:foundation.people.filter(seed=>live.has(seed.id)).map(seed=>{const person=live.get(seed.id);return {...seed,...currentFoundationFields(seed,person),name:person?.displayName??person?.name??seed.name,aliases:person?.aliases??seed.aliases,...(person?.profileMaterialProvided&&!hasAcceptedSource(seed)?{identity:person.identityDescription??'',motivations:'',disposition:person.presentationSource?.personality??'',interests:'',life:''}:{})};}),groups:foundation.groups.map(({climate,signals,...group})=>group),relations:foundation.relations};
 }
 /** External profiles stay external; the world owns only its short foundation and explicit bindings. */
-export function mergeWorldPeople(live:SourcePerson[],state:{foundation?:WorldFoundation}):SourcePerson[] {
- const result=new Map(live.map(person=>[person.id,person]));
+export function mergeWorldPeople(live:SourcePerson[],state:{foundation?:WorldFoundation},temporaryIds:readonly string[]=[]):SourcePerson[] {
+ const temporary=new Set(temporaryIds);
+ const result=new Map(live.filter(person=>!temporary.has(person.id)&&!temporary.has(person.qqjPersonId??person.id)).map(person=>[person.id,person]));
  for(const seed of state.foundation?.people??[]) {
+  if(temporary.has(seed.id)||temporary.has(seed.qqjPersonId??seed.id))continue;
   const previous=(seed.qqjPersonId?result.get(seed.qqjPersonId):undefined)??result.get(seed.id);
   if(seed.id.startsWith('persona:')&&!previous)continue;
   if(seed.qqjPersonId&&seed.qqjPersonId!==seed.id)result.delete(seed.qqjPersonId);
@@ -41,7 +43,7 @@ export function mergeWorldPeople(live:SourcePerson[],state:{foundation?:WorldFou
   const personality=profilePresentationSource?.personality?.trim()?profilePresentationSource.personality:hasManualDisposition(previous)?profilePresentationSource?.personality??'':hasAcceptedSource(seed)?fields.disposition:'';
   const presentationSource={personality,relations:profilePresentationSource?.relations??''};
   const description=owned&&selected?[short,publicDescription?`千千结当前参考：\n${publicDescription}`:''].filter(Boolean).join('\n\n'):owned?publicDescription:short;
-  result.set(seed.id,{...previous,id:seed.id,displayName:previous?.displayName??seed.name,aliases:previous?previous.aliases:seed.aliases,description,profileReferenceDescription:publicDescription,profilePresentationSource,presentationSource,identityDescription:selected&&!manualIdentity?fields.identity||previous?.identityDescription:previous?.identityDescription,identityCaption:selected&&!manualIdentity?fields.identity||previous?.identityCaption:previous?.identityCaption,identitySummary:selected&&!manualIdentity?fields.identity||previous?.identitySummary:previous?.identitySummary,specialRole:previous?.specialRole??seed.specialRole,qqjPersonId:seed.qqjPersonId??previous?.qqjPersonId,source:seed.sources[0]??previous?.source??{kind:'simulation',id:seed.establishedWindowId,label:'世界人物基础'},foundationFields:selected?fields:undefined});
+  result.set(seed.id,{...previous,id:seed.id,...(hasNonPersonIdentity(fields.identity)?{nonPersonProfile:true as const}:{}),displayName:previous?.displayName??seed.name,aliases:previous?previous.aliases:seed.aliases,description,profileReferenceDescription:publicDescription,profilePresentationSource,presentationSource,identityDescription:selected&&!manualIdentity?fields.identity||previous?.identityDescription:previous?.identityDescription,identityCaption:selected&&!manualIdentity?fields.identity||previous?.identityCaption:previous?.identityCaption,identitySummary:selected&&!manualIdentity?fields.identity||previous?.identitySummary:previous?.identitySummary,specialRole:previous?.specialRole??seed.specialRole,qqjPersonId:seed.qqjPersonId??previous?.qqjPersonId,source:seed.sources[0]??previous?.source??{kind:'simulation',id:seed.establishedWindowId,label:'世界人物基础'},foundationFields:selected?fields:undefined});
  }
  return [...result.values()];
 }

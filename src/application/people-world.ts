@@ -3,7 +3,7 @@ import { createDevelopmentController } from './development';
 import { createEmptyWorld } from '../domain/world';
 import { createEmptyState, projectWorldState, type NpcWorldState } from '../domain/world-state';
 import { projectSourcePerson } from '../domain/source-people';
-import {mergeWorldPeople} from '../domain/world-foundation';
+import {currentPeople} from './current-people';
 import {isTemperament,type Temperament} from '../domain/presentation';
 import {setTasteCircleSettings,socialContexts,type TasteCircleEdit} from '../domain/social-circles';
 import type { ControllerDependencies, ControllerState, PeopleDirectoryRead, WorldRepository } from './contracts';
@@ -38,7 +38,7 @@ export function createPeopleWorld(deps: ControllerDependencies) {
   function projectForView(people:PeopleDirectoryRead['people'],world:NpcWorldState) {
     const choices=pendingAvatars.get(world.scopeId)??new Map<string,Temperament>();
     if(choices.size)for(const id of boundProviderIds(world))choices.delete(id);
-    const snapshot=projectWorldState(world.scopeId,people.map(projectSourcePerson),world,choices);
+    const snapshot=projectWorldState(world.scopeId,people.map(projectSourcePerson),world,choices,true);
     if(choices.size)pendingAvatars.set(world.scopeId,choices);
     else pendingAvatars.delete(world.scopeId);
     return snapshot;
@@ -58,7 +58,7 @@ export function createPeopleWorld(deps: ControllerDependencies) {
 
   const development = createDevelopmentController({ deps:{...deps,repository}, state, refresh, snapshot: () => ({directory, state: ownState, revision}), publish(saved, nextRevision, people) {
     ownState = saved; revision = nextRevision;
-    const unified=mergeWorldPeople(people,saved);
+    const unified=currentPeople(people,saved,directory?.scopeId===saved.scopeId?directory.temporaryIds:undefined);
     if(directory)directory={...directory,people:unified,status:unified.length?'ready':directory.status};
     state.value = {...state.value, source:directory?{status:directory.status,message:directory.message}:state.value.source, world:projectForView(unified,saved), processedThroughSeq: saved.processedThroughSeq, currentTimeStarted: saved.currentTimeStartedThroughSeq !== undefined};
     return unified;
@@ -106,7 +106,7 @@ export function createPeopleWorld(deps: ControllerDependencies) {
         const source=refreshRequest.directory;
         ownState=loaded?.state??createEmptyState(scopeId);
         revision=loaded?.revision??null;
-        directory={...source,people:mergeWorldPeople(source.people,ownState)};
+        directory={...source,people:currentPeople(source.people,ownState,source.temporaryIds)};
         if(directory.people.length&&['empty','waiting'].includes(directory.status))directory.status='ready';
         state.value = { ...state.value, world:projectForView(directory.people,ownState), processedThroughSeq: ownState.processedThroughSeq, currentTimeStarted: ownState.currentTimeStartedThroughSeq !== undefined, source: { status: directory.status, message: directory.message }, error: '' };
       }catch(error){
@@ -353,7 +353,10 @@ export function createPeopleWorld(deps: ControllerDependencies) {
 
   function discardHistory() { pending = null; checked = null; historySession = null; historyView.value = { status: 'idle', fromSeq: 1, throughSeq: null, batchCharacters: 24000, floors: 0, excludedFloors: 0, characters: 0, batches: 0, skipped: 0, partial: false, progress: 0, modelCalls: 0, materialReads: 0, message: '已放弃本次历史草稿，正式记录未改。' }; }
 
-  return { developmentView: development.view, constructWorld: development.construct, configureDevelopment: development.configure, inspectDevelopment: development.inspect, startDevelopment: development.start, onStoryCompleted: development.onCompleted, stopDevelopment: development.stop, saveDevelopment: development.save, reloadDevelopment: development.reload, trajectoryView: readonly(trajectoryView), checkTrajectory, reloadTrajectory, saveTrajectory, startTrajectory, cancelTrajectory, discardTrajectory, state: readonly(state), historyView: readonly(historyView), refresh, editTasteCircle, advanceToCurrent, checkHistory, startHistory, cancelHistory, confirmHistory, discardHistory };
+  function readCurrentPeople(source:PeopleDirectoryRead){
+    return ownState&&ownState.scopeId===source.scopeId?currentPeople(source.people,ownState,source.temporaryIds):source.people;
+  }
+  return { readCurrentPeople, developmentView: development.view, constructWorld: development.construct, configureDevelopment: development.configure, inspectDevelopment: development.inspect, startDevelopment: development.start, onStoryCompleted: development.onCompleted, stopDevelopment: development.stop, saveDevelopment: development.save, reloadDevelopment: development.reload, trajectoryView: readonly(trajectoryView), checkTrajectory, reloadTrajectory, saveTrajectory, startTrajectory, cancelTrajectory, discardTrajectory, state: readonly(state), historyView: readonly(historyView), refresh, editTasteCircle, advanceToCurrent, checkHistory, startHistory, cancelHistory, confirmHistory, discardHistory };
 }
 
 function historyCandidateForSave(candidate: NpcWorldState, baseline: NpcWorldState, throughSeq: number): NpcWorldState {

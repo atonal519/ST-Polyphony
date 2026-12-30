@@ -13,8 +13,8 @@ test('current QQJ defaults, mobile margins and safe areas stay within the viewpo
     const position=desktopPanelPosition(width,height,size.width,size.height,{left:99999,top:-99999});assert.ok(position.left>=10&&position.left+size.width<=width-10);assert.ok(position.top>=10&&position.top+size.height<=height-10);
   }
 });
-function fixture(width=1440,height=900){
-  const viewport=new Events();Object.assign(viewport,{innerWidth:width,innerHeight:height,visualViewport:new Events()});
+function fixture(width=1440,height=900,options={}){
+  const viewport=new Events();Object.assign(viewport,{innerWidth:width,innerHeight:height,visualViewport:new Events(),...options});
   const panel=new MemoryNode(),dragHandle=new MemoryNode(),resizeHandle=new MemoryNode(),host=new MemoryNode();
   panel.classList={add(){},remove(){}};
   const root={host,activeElement:null};panel.getRootNode=()=>root;
@@ -43,4 +43,62 @@ test('visual viewport offsets clamp desktop geometry; mobile editable focus paus
   f.viewport.dispatch('orientationchange',{type:'orientationchange'});assert.equal(f.panel.style['--bmx-panel-bounds-height'],'180px');
   input.readOnly=true;f.viewport.visualViewport.height=160;f.viewport.visualViewport.dispatch('scroll',{type:'scroll'});assert.equal(f.panel.style['--bmx-panel-bounds-height'],'160px');
   f.root.activeElement=null;f.viewport.visualViewport.height=600;f.viewport.visualViewport.dispatch('resize',{type:'resize'});assert.equal(f.panel.style['--bmx-panel-bounds-height'],'600px');f.controller.destroy();
+});
+
+test('mobile bounds discard stale keyboard and rotation coordinates but allow a panned visual viewport', () => {
+  const visualViewport = Object.assign(new Events(), { width: 390, height: 720, offsetTop: 185 });
+  const { panel, controller } = fixture(390, 720, { visualViewport });
+  const bounds = () => ['left', 'top', 'width', 'height'].map(key => panel.style[`--bmx-panel-bounds-${key}`]);
+  assert.deepEqual(bounds(), ['0px', '0px', '390px', '720px']);
+  Object.assign(visualViewport, { width: 720, height: 820, offsetTop: -80, offsetLeft: 90 });
+  visualViewport.dispatch('resize', {});
+  assert.deepEqual(bounds(), ['0px', '0px', '390px', '720px']);
+  Object.assign(visualViewport, { width: 250, height: 410, offsetTop: 180, offsetLeft: 60 });
+  visualViewport.dispatch('scroll', {});
+  assert.deepEqual(bounds(), ['60px', '180px', '250px', '410px']);
+  controller.destroy();
+});
+
+test('mobile rechecks settle after open, resume and editing, respecting focus and cleanup', () => {
+  const timers = new Map();
+  const { panel, root, viewport, controller } = fixture(390, 720, {
+    visualViewport: Object.assign(new Events(), { height: 400 }),
+    setTimeout(callback, delay) { timers.set(delay, callback); return delay; },
+    clearTimeout(timer) { timers.delete(timer); },
+  });
+  const height = () => panel.style['--bmx-panel-bounds-height'];
+  const settle = () => {
+    assert.equal(timers.size, 2);
+    for (const [timer, callback] of [...timers]) {
+      timers.delete(timer);
+      callback();
+    }
+    assert.equal(timers.size, 0);
+  };
+  viewport.visualViewport.height = 720;
+  settle();
+  assert.equal(height(), '720px');
+  panel.dispatch('focusout', { target: new MemoryNode('button') });
+  assert.equal(timers.size, 0);
+  const input = new MemoryNode('textarea');
+  panel.appendChild(input);
+  root.activeElement = input;
+  viewport.visualViewport.height = 300;
+  viewport.dispatch('pageshow', {});
+  settle();
+  assert.equal(height(), '720px');
+  viewport.dispatch('orientationchange', {});
+  assert.equal(height(), '300px');
+  viewport.visualViewport.height = 720;
+  viewport.visualViewport.dispatch('resize', {});
+  settle();
+  assert.equal(height(), '300px');
+  root.activeElement = null;
+  panel.dispatch('focusout', { target: input });
+  settle();
+  assert.equal(height(), '720px');
+  controller.restore();
+  controller.destroy();
+  assert.equal(timers.size, 0);
+  assert.equal(panel.listeners.get('focusout').size, 0);
 });

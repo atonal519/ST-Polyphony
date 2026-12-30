@@ -64,9 +64,9 @@ function savedHearingWindow(state:NpcWorldState):WorldSnapshot['lastHearingWindo
   return matching.length===1?{id:matching[0].id}:undefined;
 }
 
-export function projectWorldState(scopeId: string, people: WorldSnapshot['people'], state: NpcWorldState, pendingAvatars?:Map<string,Temperament>): WorldSnapshot {
+export function projectWorldState(scopeId: string, people: WorldSnapshot['people'], state: NpcWorldState, pendingAvatars?:Map<string,Temperament>,completeDirectory=false): WorldSnapshot {
   const known=new Set(people.map(person=>person.id));
-  if(state.foundation?.people.some(person=>!known.has(person.id))){
+  if(!completeDirectory&&state.foundation?.people.some(person=>!known.has(person.id))){
     const extra=mergeWorldPeople([],state).filter(person=>!known.has(person.id)).map(projectSourcePerson);
     for(const person of extra)known.add(person.id);
     people=[...people,...extra];
@@ -90,7 +90,7 @@ export function projectWorldState(scopeId: string, people: WorldSnapshot['people
       temperament=pendingAvatars?.get(person.id)??avatarTemperament(person.presentationSource?.personality);
       pendingAvatars?.set(person.id,temperament);
     }
-    return { ...person, temperament,relationsPending:!!person.presentationSource?.relations&&display.relations===undefined, status: (current && recordBody(current)) || (activities.length ? '暂无进行中的活动' : '尚无活动记录') };
+    return { ...person, temperament,...(isTemperament(state.avatarTemperaments?.[person.id])?{hasSavedAvatar:true as const}:{}),relationsPending:!!person.presentationSource?.relations&&display.relations===undefined, status: (current && recordBody(current)) || (activities.length ? '暂无进行中的活动' : '尚无活动记录') };
   });
   for(const row of effectiveFoundation?.relations??[]){const edge={fromPersonId:row.fromPersonId,toPersonId:row.toPersonId,fromRole:row.fromRole,toRole:row.toRole,directed:row.directed};const index=profileRelations.findIndex(previous=>previous.directed===edge.directed&&(previous.fromPersonId===edge.fromPersonId&&previous.toPersonId===edge.toPersonId&&previous.fromRole===edge.fromRole&&previous.toRole===edge.toRole||!edge.directed&&previous.fromPersonId===edge.toPersonId&&previous.toPersonId===edge.fromPersonId&&previous.fromRole===edge.toRole&&previous.toRole===edge.fromRole));if(index>=0)profileRelations.splice(index,1);if(!row.endedWindowId)profileRelations.push(edge);}
   const lastHearingWindow=savedHearingWindow(state);

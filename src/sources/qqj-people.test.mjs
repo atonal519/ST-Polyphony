@@ -146,3 +146,25 @@ test('the original public entity name remains available for exact scene matching
  assert.deepEqual(sceneCast(story,people),[{seq:33,personIds:[people[0].id]}]);
  assert.deepEqual(sceneCast(story,[...people,{...people[0],id:'another'}]),[]);
 });
+
+
+test('explicit temporary people stay outside the active roster; promotions, manual names, roles and old directories survive',()=>{
+  const transient=(id,extra={})=>({...item(id,'店员',{profile:null}),nameKind:'temporary',...extra});
+  const read=items=>{
+    const {bridge}=bridgeFor(readySnapshot('chat-uuid-1',items));
+    return createQQJPeopleReader({getGlobals:()=>({qqj_v3_public_bridge_v1:bridge})}).readPeople();
+  };
+  const minor=transient('transient');
+  const empty=read([minor]);
+  assert.equal(empty.status,'empty');
+  assert.deepEqual(empty.people,[]);
+  assert.deepEqual(empty.temporaryIds,['qqj:'+JSON.stringify(['chat-uuid-1','transient'])]);
+  const rows=read([minor,transient('stable',{nameKind:'stable'}),transient('main',{mainCharacter:true,specialRole:'none'}),
+    transient('manual',{profile:{name:'江灿',manualFields:['name']}}),transient('generated',{profile:{name:'临时伙计',source:'generated'}}),
+    transient('user',{specialRole:'user'}),transient('char',{specialRole:'char'}),item('old','店员',{profile:null})]);
+  assert.equal(rows.people.length,6);
+  assert.equal(rows.people.find(p=>p.id.includes('main')).specialRole,'char');
+  assert.equal(rows.temporaryIds.length,2);
+  assert.equal(read([{...minor,nameKind:'named'}]).people.length,1);
+  assert.equal(read([minor]).people.length,0);
+});

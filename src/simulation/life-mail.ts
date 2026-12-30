@@ -18,6 +18,7 @@ export function mailFor(input:Round,events:Row[],knowledge:Row[]){
   const delivered=new Set(state.knowledge.map(k=>JSON.stringify([k.personId,k.eventId])));
   const pending=new Map<string,Letter>();
   const freshKeys=new Set<string>();
+  const queuedActions=new Set<string>();
   const attempts=new Map<string,Letter>();
   const stats={offered:0,invalid:0,duplicate:0,protected:0,queued:0,delayed:0,revoked:0,received:0};
   const rolls:{roll:number;delay:number}[]=[];
@@ -49,9 +50,19 @@ export function mailFor(input:Round,events:Row[],knowledge:Row[]){
     if(m.dispatchEventId&&!view.direct.some(e=>e.id===m.dispatchEventId))return false;
     return m.as==='report'?view.reports.some(r=>r.id===m.eventId&&!r.retained):view.direct.some(e=>e.id===m.eventId);
   }
+  // A directory classification may change again. Keep valid sealed mail
+  // paused for those identities only, including their explicitly bound IDs.
+  const temporary=new Set(input.temporaryIds);
+  for(const row of state.foundation?.people??[])if(row.qqjPersonId&&temporary.has(row.qqjPersonId))temporary.add(row.id);
   for(const letter of state.life?.inTransit??[]){
-    if(isDraftLetter(state,letter)||!people.has(letter.fromPersonId)||!people.has(letter.toPersonId)||!validSource(letter)){stats.revoked++;continue;}
+    const {fromPersonId:from,toPersonId:to}=letter;
+    const missing=(id:string)=>!people.has(id)&&!temporary.has(id);
+    if(isDraftLetter(state,letter)||missing(from)||missing(to)||!validSource(letter)){stats.revoked++;continue;}
     if(duplicate(letter)){stats.duplicate++;continue;}
+    if(temporary.has(from)||temporary.has(to)){
+      pending.set(receipt(letter),letter);
+      continue;
+    }
     const remaining=Math.max(0,letter.remaining-(elapsedMinutes??0));
     const next={...letter,remaining};
     if(remaining>0||!elapsedMinutes||blocked(letter)){
@@ -68,6 +79,7 @@ export function mailFor(input:Round,events:Row[],knowledge:Row[]){
       if(delay)stats.delayed++;
       if(rolls.length<10)rolls.push({roll,delay});
       if(local)freshKeys.add(m.eventId);
+      if(local||dispatchKey)queuedActions.add(local?m.eventId:dispatchKey!);
       pending.set(receipt(m),{...m,route,remaining:minutes+delay,...(dispatchKey?{dispatchEventId:dispatchKey}:{})});
     }else if(route!==undefined&&route!=='direct'||route===undefined&&minutes!==undefined)stats.invalid++;
     else if(blocked(m))stats.protected++;
@@ -89,5 +101,5 @@ export function mailFor(input:Round,events:Row[],knowledge:Row[]){
     stats.received=knowledge.filter(k=>k.viaEventId&&via.has(eventIds.get(String(k.viaEventId)))).length;
     return queued;
   }
-  return {send,finish,stats,rolls};
+  return {send,finish,stats,rolls,queuedActions};
 }

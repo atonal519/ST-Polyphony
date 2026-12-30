@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {computed,ref,watch,nextTick} from 'vue';
+import {sightPeople} from './sight-people';
 import {tasteCircles,type TasteCircleEdit} from '../domain/social-circles';
 import {visibleHearingActivities} from './hearing-activities';
 import type {DevelopmentView} from '../application/development';
@@ -13,13 +14,17 @@ const root=ref<HTMLElement>(),graph=ref<HTMLElement>(),selected=ref('');
 const hearing=ref<InstanceType<typeof HearingPage>>(),taste=ref<InstanceType<typeof TastePage>>();
 const smellPage=ref<InstanceType<typeof SmellPage>>();
 defineExpose({closeSmell:()=>smellPage.value?.close()});
-const people=computed(()=>props.state.world.people),person=computed(()=>people.value.find(p=>p.id===selected.value)??people.value[0]);
-watch(people,ps=>{if(!ps.some(p=>p.id===selected.value))selected.value=ps[0]?.id??'';},{immediate:true});
+const sight=computed(()=>sightPeople(props.state.world));
+const people=computed(()=>sight.value.people);
+const person=computed(()=>people.value.find(p=>p.id===sight.value.resolve(selected.value))??people.value[0]);
+watch(people,()=>{selected.value=person.value?.id??'';},{immediate:true});
 const currentActivities=computed(()=>visibleHearingActivities(props.state.world).filter(a=>a.status!=='completed'));
-const tasks=computed(()=>currentActivities.value.filter(a=>a.participantIds.includes(person.value?.id??'')));
-const moods=computed(()=>tasteCircles(props.state.world)),personMoods=computed(()=>moods.value.filter(m=>m.personIds.includes(person.value?.id??'')));
+const includesPerson=(ids:string[])=>ids.some(id=>sight.value.resolve(id)===person.value?.id);
+const tasks=computed(()=>currentActivities.value.filter(a=>includesPerson(a.participantIds)));
+const moods=computed(()=>tasteCircles(props.state.world));
+const personMoods=computed(()=>moods.value.filter(m=>includesPerson(m.personIds)));
 const scrollRoot=()=>root.value?.closest('.bmx-shell-content') as HTMLElement|undefined;
-async function focusPerson(id:string,fromGraph=false){const top=fromGraph?graph.value?.getBoundingClientRect().top:undefined;selected.value=id;emit('navigate','sight');await nextTick();if(fromGraph&&top!==undefined){const scroll=scrollRoot();if(scroll&&graph.value)scroll.scrollTop+=graph.value.getBoundingClientRect().top-top;}else{const scroll=scrollRoot();if(scroll)scroll.scrollTop=0;}}
+async function focusPerson(id:string,fromGraph=false){const top=fromGraph?graph.value?.getBoundingClientRect().top:undefined;selected.value=sight.value.resolve(id);emit('navigate','sight');await nextTick();if(fromGraph&&top!==undefined){const scroll=scrollRoot();if(scroll&&graph.value)scroll.scrollTop+=graph.value.getBoundingClientRect().top-top;}else{const scroll=scrollRoot();if(scroll)scroll.scrollTop=0;}}
 async function jump(page:string,id:string){emit('navigate',page);await nextTick();if(page==='hearing')await hearing.value?.focusActivity(id);else if(page==='taste')await taste.value?.focusMood(id);}
 </script>
 <template>
@@ -28,7 +33,7 @@ async function jump(page:string,id:string){emit('navigate',page);await nextTick(
    <ModuleHealth :state="state" :development="development"/>
    <template v-if="person">
     <div class="bmx-identity"><SmileAvatar :person-id="person.id" :temperament="person.temperament" :size="80"/><div class="bmx-identity-main"><div class="bmx-identity-title"><h3 :title="person.name">{{ person.name }}</h3></div><p v-if="person.identityCaption || person.identitySummary" class="bmx-identity-role">{{ person.identityCaption || person.identitySummary }}</p></div></div>
-    <hr class="bmx-sight-divider"/><div ref="graph"><LocalPersonGraph :world="state.world" :person="person" :activities="tasks" :atmospheres="personMoods" @person="id=>focusPerson(id,true)" @activity="id=>jump('hearing',id)" @atmosphere="id=>jump('taste',id)"/></div>
+    <hr class="bmx-sight-divider"/><div ref="graph"><LocalPersonGraph :world="sight" :person="person" :activities="tasks" :atmospheres="personMoods" @person="id=>focusPerson(id,true)" @activity="id=>jump('hearing',id)" @atmosphere="id=>jump('taste',id)"/></div>
    </template>
   </section>
   <HearingPage ref="hearing" v-show="page==='hearing'" :state="state" :development="development" :stage="stage" :active="page==='hearing'&&visible!==false" @person="id=>focusPerson(id)"/>

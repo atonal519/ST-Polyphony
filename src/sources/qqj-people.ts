@@ -92,11 +92,21 @@ export function createQQJPeopleReader({ getGlobals = () => globalThis as { qqj_v
       }
 
       const people: SourcePerson[] = [];
+      const temporaryIds:string[]=[];
+      const directoryResult=(status:PeopleDirectoryRead['status'],message:string,items:SourcePerson[]=people):PeopleDirectoryRead=>({
+        ...result(status,message,items,qqjChatId),...(temporaryIds.length?{temporaryIds}:{})
+      });
       let invalidItems = 0;
       for (const value of peopleSnapshot.items) {
         const item = record(value);
         const entityId = text(item?.entityId);
-        const profile = projectQQJProfile(record(item?.profile));
+        const rawProfile=record(item?.profile);
+        const manualName=text(rawProfile?.name)&&(rawProfile?.source==='manual'||Array.isArray(rawProfile?.manualFields)&&rawProfile.manualFields.includes('name'));
+        if(entityId&&item?.nameKind==='temporary'&&item.mainCharacter!==true&&!['user','char'].includes(text(item.specialRole))&&!manualName){
+          temporaryIds.push(encodeQQJPersonId(qqjChatId,entityId));
+          continue;
+        }
+        const profile = projectQQJProfile(rawProfile);
         // An explicit public profile owns even its empty fields; a brief must not refill them.
         const briefText = profile ? '' : text(item?.identityBrief);
         const brief = briefText ? `${record(item?.identityBriefSource)?.legacy === false ? '有据身份简介' : '历史身份简介（未记录引文）'}：${briefText}（作者参考，不代表在场或知情）` : '';
@@ -118,7 +128,7 @@ export function createQQJPeopleReader({ getGlobals = () => globalThis as { qqj_v
           ...(Array.isArray(profile?.manualFields)?{manualProfile:Object.fromEntries(profile.manualFields.map(field=>[String(field),text(profile?.[String(field)])]))}:{}),
           ...([text(profile?.occupation),text(profile?.socialIdentity),briefText].some(hasNonPersonIdentity)?{nonPersonProfile:true as const}:{}),
           identityDescription: profileIdentity(profile) || brief || undefined,
-          specialRole: text(item?.specialRole) || undefined,
+          specialRole: item?.mainCharacter===true&&text(item?.specialRole)!=='user'?'char':text(item?.specialRole)||undefined,
           identitySummary: [['occupation','职业'],['socialIdentity','身份'],['organization','所属组织']].flatMap(([field,label])=>text(profile?.[field])?[`${label}：${text(profile?.[field])}`]:[]).join('\n')||undefined,
           identityCaption: [['occupation','职业'],['socialIdentity','身份']].flatMap(([field,label])=>text(profile?.[field])?[`${label}：${text(profile?.[field])}`]:[]).join('\n')||undefined,
           presentationSource: {personality:['personality','conduct','expression','likes','dislikes','principles'].flatMap(field=>text(profile?.[field])?[`${field}: ${text(profile?.[field])}`]:[]).join('\n'),relations:text(profile?.identityRelations)},
@@ -126,18 +136,18 @@ export function createQQJPeopleReader({ getGlobals = () => globalThis as { qqj_v
         });
       }
 
-      if (invalidItems) return result('error', '部分千千结人物缺少可确认的身份或显示名，未显示这些条目。', people, qqjChatId);
+      if (invalidItems) return directoryResult('error', '部分千千结人物缺少可确认的身份或显示名，未显示这些条目。');
       const peopleStatus = text(peopleSnapshot.status);
       if (peopleStatus === 'error') return result('error', '千千结人物目录读取失败。', people);
       if (people.length) {
         const message = PROCESSING_STATUSES.has(peopleStatus)
           ? '千千结正在处理，当前已加载的人物仍可查看。'
           : '已读取千千结当前已确认的人物目录。';
-        return result('ready', message, people, qqjChatId);
+        return directoryResult('ready',message);
       }
-      if (peopleStatus === 'ready') return result('empty', '千千结当前没有已确认的人物。', [], qqjChatId);
+      if (peopleStatus === 'ready') return directoryResult('empty','千千结当前没有已确认的人物。',[]);
       if (WAITING_STATUSES.has(peopleStatus) || PROCESSING_STATUSES.has(peopleStatus)) {
-        return result('waiting', '千千结人物目录尚未加载；首楼未稳定或尚无识别记录时，这是正常等待状态。', [], qqjChatId);
+        return directoryResult('waiting','千千结人物目录尚未加载；首楼未稳定或尚无识别记录时，这是正常等待状态。',[]);
       }
       return result('error', '千千结人物目录返回了无法识别的状态。');
     },

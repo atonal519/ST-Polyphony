@@ -5,7 +5,7 @@ import type {DevelopmentDiagnostics,DiagnosticTrace} from '../diagnostics/develo
 import type {PublicMessageDraft,PublicMessageRecord,PublicMessageRef} from '../domain/public-messages';
 
 export type PeopleDirectoryStatus = 'ready' | 'empty' | 'waiting' | 'unavailable' | 'error';
-export interface PeopleDirectoryRead { status: PeopleDirectoryStatus; message: string; scopeId: string | null; people: SourcePerson[] }
+export interface PeopleDirectoryRead { status: PeopleDirectoryStatus; message: string; scopeId: string | null; people: SourcePerson[]; temporaryIds?: string[] }
 export interface PeopleDirectoryReader { readPeople(): PeopleDirectoryRead }
 export interface QuestionMaterialRequest { question: string; personIds: string[]; maxCharacters: number }
 // Local provenance stays attached during material selection, outside serialized model requests.

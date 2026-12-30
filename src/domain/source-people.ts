@@ -17,6 +17,8 @@ export interface SourcePerson {
   /** The live public source before a local foundation fills an empty personality. */
   profilePresentationSource?: PresentationSource;
   qqjPersonId?: string;
+  /** Directory-only counterpart. It is not an accepted, saved binding. */
+  inferredProvider?: true;
   foundationFields?: import('./world-foundation').FoundationFields;
   /** The current public reference stays separate from the locally projected short foundation. */
   profileReferenceDescription?: string;
@@ -52,6 +54,8 @@ export function projectSourcePerson(person: SourcePerson): Person {
     identityCaption: person.identityCaption,
     presentationSource: person.presentationSource,
     profileMaterialProvided:person.profileMaterialProvided,
+    ...(person.specialRole?{specialRole:person.specialRole}:{}),
+    ...(person.nonPersonProfile?{nonPersonProfile:true}:{}),
     sources: [person.source],
   };
 }
