@@ -202,7 +202,7 @@
 .bmx-person-work h3 { margin: 0 0 6px; font-size: calc(14px * var(--qqj-ui-fixed-scale, 1)); line-height: 1.5; overflow-wrap: anywhere; }
 
 /* Shared chrome and the approved sight layout. Other page bodies keep their existing structure. */
-.bmx-bottom{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));flex:0 0 44px;gap:3px;padding:4px 8px;background:var(--bmx-surface)}
+.bmx-bottom{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) minmax(max-content,1fr);flex:0 0 44px;gap:3px;padding:4px 8px;background:var(--bmx-surface)}
 .bmx-window .bmx-tab{display:flex;flex-direction:row;align-items:center;justify-content:center;gap:5px;min-width:0;min-height:35px;padding:3px 0;border:0;border-radius:8px;background:transparent;color:var(--bmx-muted);font-size:calc(12px * var(--qqj-ui-fixed-scale, 1));line-height:1.4}
 .bmx-window .bmx-tab[aria-selected="true"]{color:var(--bmx-selected);background:color-mix(in srgb,var(--bmx-selected) 12%,var(--bmx-surface));font-weight:650}
 @media(min-width:641px){.bmx-bottom{padding-right:32px}}

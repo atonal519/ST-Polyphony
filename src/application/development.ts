@@ -20,7 +20,8 @@ type Batch={temporaryIds?:string[];scene?:SceneReview;progress:LifeProgress;curs
 type Candidate={state:NpcWorldState;revision:number|null;module:Module;diagnostic?:DiagnosticTrace;noNewWork?:boolean};
 
 export function createDevelopmentController(input:{deps:ControllerDependencies;state:ShallowRef<ControllerState>;refresh():Promise<void>;snapshot():Snapshot;publish(state:NpcWorldState,revision:number,people:PeopleDirectoryRead['people']):PeopleDirectoryRead['people']}) {
-  const view=shallowRef<DevelopmentView>({status:'idle',started:false,pendingReplies:0,everyReplies:1,processedThroughSeq:null,modelCalls:0,totalCalls:3,remainingCalls:3,requestPending:false,saving:false,canSave:false,needsReload:false,message:'',error:''});
+  const initialView:DevelopmentView={status:'idle',started:false,pendingReplies:0,everyReplies:1,processedThroughSeq:null,modelCalls:0,totalCalls:3,remainingCalls:3,requestPending:false,saving:false,canSave:false,needsReload:false,message:'',error:''};
+  const view=shallowRef<DevelopmentView>(initialView);
   let settings={isEnabled:()=>false,getEveryReplies:()=>1};
   // Only this ordinary in-memory batch survives a manual stop or failed module/save.
   let batch:Batch|null=null,candidate:Candidate|null=null,abort:AbortController|null=null;
@@ -51,7 +52,18 @@ export function createDevelopmentController(input:{deps:ControllerDependencies;s
     const last=turns.at(-1);
     return{status:fresh.length?result.status:'empty',throughSeq:fresh.length?result.throughSeq:null,latestAiSeq:result.latestAiSeq,turns:fresh,source:result.source,message:result.message,...(last?{cursor:consumedText(last)}:{})};
   }
-  function inspect(){const snapshot=input.snapshot(),story=read(snapshot);view.value={...view.value,started:snapshot.state?.automaticDevelopmentEnabled===true,pendingReplies:story?.turns.filter(turn=>!turn.isUser).length??0,everyReplies:settings.getEveryReplies(),processedThroughSeq:snapshot.state?.processedThroughSeq??null};}
+  function inspect(){
+    const snapshot=input.snapshot(),started=snapshot.state?.automaticDevelopmentEnabled===true;
+    // A fresh or cleared world cannot auto-run. Manual start reads its own baseline.
+    const story=started?read(snapshot):null;
+    view.value={...view.value,started,pendingReplies:story?.turns.filter(turn=>!turn.isUser).length??0,
+      everyReplies:settings.getEveryReplies(),processedThroughSeq:snapshot.state?.processedThroughSeq??null};
+  }
+  function resetAfterClear(scopeId:string){
+    if(batch?.state.scopeId===scopeId)batch=null;
+    if(catchUp?.scopeId===scopeId)catchUp=null;
+    view.value={...initialView,everyReplies:settings.getEveryReplies()};
+  }
   function moduleTrace(current:Batch,module:Module){return beginDiagnostic(input.deps.diagnostics,module,{parentId:current.diagnostic?.id,module,scopeId:current.state.scopeId,revision:current.revision,processedThroughSeq:current.state.processedThroughSeq,throughSeq:current.story.throughSeq});}
   function requester(diagnostic:DiagnosticTrace|undefined){return{async request(request:ModelRequest){
     request.signal?.throwIfAborted();
@@ -225,5 +237,5 @@ export function createDevelopmentController(input:{deps:ControllerDependencies;s
     batch.state=state;batch.revision=revision;
     batch.prepared=rebaseDevelopmentPreparation(batch,batch.prepared);
   }
-  return{view:readonly(view),configure(next:typeof settings){settings=next;inspect();},inspect,start:()=>update(false),construct:()=>update(false,begin('world-construction'),true),onCompleted,save,reload,rebaseCircleEdit,stop(){recordDiagnostic(activeDiagnostic,'stop-requested',{status:view.value.saving?'saving':'waiting'});stopping=true;if(!view.value.saving)abort?.abort();}};
+  return{resetAfterClear,view:readonly(view),configure(next:typeof settings){settings=next;inspect();},inspect,start:()=>update(false),construct:()=>update(false,begin('world-construction'),true),onCompleted,save,reload,rebaseCircleEdit,stop(){recordDiagnostic(activeDiagnostic,'stop-requested',{status:view.value.saving?'saving':'waiting'});stopping=true;if(!view.value.saving)abort?.abort();}};
 }

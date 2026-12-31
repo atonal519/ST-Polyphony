@@ -25,6 +25,7 @@ interface Dependencies {
   getSchedule(scopeId:string):SmellSchedule;
   setSchedule(scopeId:string,schedule:SmellSchedule):void;
   enabled():boolean;
+  clearing?():boolean;
   frontier(scopeId:string):number|null;
   repliesDue(scopeId:string,after:number,through:number,interval:number):boolean;
   readStory(scopeId:string,through:number):StoryInput;
@@ -80,12 +81,13 @@ export function createSmellGeneration(input:Dependencies) {
   async function refresh(){
     const scope=input.getScope();
     select(scope);
-    if(!scope||loaded===scope||running?.scope===scope)return;
+    if(!scope||input.clearing?.()||loaded===scope||running?.scope===scope)return;
     try{await readDirectory(scope);}
     catch{/* The directory read has reported the failure in the view. */}
   }
 
   function changeSchedule(change:(schedule:SmellSchedule,scope:string)=>SmellSchedule){
+    if(input.clearing?.())return;
     const scope=input.getScope();
     select(scope);
     if(!scope){publish(null,{error:'打开一个聊天并等千千结准备好后，即可设置自动更新。'});return;}
@@ -198,7 +200,14 @@ export function createSmellGeneration(input:Dependencies) {
     if(input.repliesDue(scope,anchor,through,schedule.everyReplies))await run(scope,through,true);
   }
   function stop(){running?.signal.abort();}
-  return {view:readonly(view),syncScope:()=>select(input.getScope()),refresh,generate,setAutomatic,setInterval,onRendered,stop};
+  function invalidate(scope:string){
+    if(directoryRead?.scope===scope)directoryRead=undefined;
+    if(lastAttempt?.scope===scope)lastAttempt=undefined;
+    if(loaded===scope)loaded=null;
+    if(view.value.scopeId===scope)view.value=blank(scope,input.getSchedule(scope));
+    select(input.getScope());
+  }
+  return {invalidate,isRunning:()=>!!running,view:readonly(view),syncScope:()=>select(input.getScope()),refresh,generate,setAutomatic,setInterval,onRendered,stop};
 }
 
 export type SmellGeneration=ReturnType<typeof createSmellGeneration>;

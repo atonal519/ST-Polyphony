@@ -3,7 +3,7 @@ import {computed,nextTick,onBeforeUnmount,ref,shallowRef,watch} from 'vue';
 import type {ControllerState,PublicMessageRepository} from '../application/contracts';
 import type {DevelopmentView} from '../application/development';
 import type {SmellGeneration} from '../application/smell-generation';
-import {smellFolders,type PublicMessage,type PublicMessageRef} from '../domain/public-messages';
+import {smellNoticeKey as noticeKey,smellFolders,type PublicMessage,type PublicMessageRef} from '../domain/public-messages';
 import ModuleHealth from './ModuleHealth.vue';
 import SmellFolderHome from './SmellFolderHome.vue';
 import SmellMediaCard from './SmellMediaCard.vue';
@@ -18,7 +18,6 @@ const pageSize=8;
 const generationView=computed(()=>props.generation?.view.value);
 const scopeId=computed(()=>(props.generation?generationView.value?.scopeId:props.state.world.id)??null);
 const viewedNotices=shallowRef(new Map<string,string>());
-const noticeKey=(scope:string)=>'st-dollars:smell-viewed:'+scope;
 watch(scopeId,scope=>{
   let stored:unknown;
   try{if(scope)stored=JSON.parse(window.localStorage?.getItem(noticeKey(scope))??'null');}catch{/* Storage may be unavailable in this browser. */}

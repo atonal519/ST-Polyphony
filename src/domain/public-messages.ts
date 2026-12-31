@@ -11,6 +11,7 @@ export interface PublicMessageDraft extends PublicMessage {medium:string}
 export interface PublicMessageRef {medium:string;recordId:string;count:number;throughSeq:number;batchKey?:string;publishedAt?:number}
 export interface PublicMessageRecord {recordId:string;entries:PublicMessage[];entryIndexes?:number[]}
 export interface SmellSchedule {everyReplies:number;enabledAfter:number|null}
+export const smellNoticeKey=(scope:string)=>'st-dollars:smell-viewed:'+scope;
 export const defaultSmellSchedule:SmellSchedule={everyReplies:5,enabledAfter:null};
 
 export const publicMessagesPerWindow=4;

@@ -225,7 +225,7 @@ export function createTauriBackendFetch({ globalRef = globalThis } = {}) {
     });
   };
 
-  const listRecordIds = async (store, namespace, collection, signal) => {
+  const listRecordIds = async (store, namespace, collection, signal, noStore) => {
     const table = await tableFor(namespace, collection), lockName = `${STORAGE_NAMESPACE}:${namespace}`;
     const indexMedia = hasMediaIndex(namespace, collection);
     const { keys, index } = await locked(globalRef, lockName, async () => {
@@ -258,7 +258,7 @@ export function createTauriBackendFetch({ globalRef = globalThis } = {}) {
       })));
     }
     abort(signal);
-    if (indexMedia && recovered.size) {
+    if (indexMedia && recovered.size && !noStore) {
       await locked(globalRef, lockName, () => rememberMediaIds(store, table, recovered));
     }
     if (failed && !ids.length) throw error(503, 'Unable to read record directory');
@@ -284,9 +284,32 @@ export function createTauriBackendFetch({ globalRef = globalThis } = {}) {
     if (parts.length < 3) throw error(404, 'Unsupported local backend route');
     const namespace = segment(parts[1]), collection = segment(parts[2]);
     if (namespace === 'system-trash') throw error(400, 'Reserved namespace');
-    if (parts[0] === 'record-ids' && parts.length === 3 && method === 'GET') return listRecordIds(store, namespace, collection, signal);
+    if (parts[0] === 'record-ids' && parts.length === 3 && method === 'GET') return listRecordIds(store, namespace, collection, signal, init.cache === 'no-store');
     if (parts[0] === 'record-batch' && parts.length === 3 && method === 'POST') return respond(200, await readBatch(store, namespace, collection, parseBody(init), signal));
     if (parts[0] === 'record-batch' && parts.length === 3 && method === 'PUT') return respond(200, await writeBatch(store, namespace, collection, init, signal));
+    if (method === 'DELETE' && parts.length === 5 && parts[0] === 'records' && parts[4] === 'permanent' && namespace === 'st-dollars') {
+      const recordId = segment(parts[3]), body = parseBody(init);
+      const media = hasMediaIndex(namespace, collection);
+      if (!(media || (collection.startsWith('npc-world-') && recordId === 'world'))) throw error(400, 'Invalid cleanup target');
+      if (typeof store.deleteJson !== 'function') throw error(501, 'TT deleteJson unavailable');
+      const table = await tableFor(namespace, collection), key = await keyFor(recordId);
+      return locked(globalRef, `${STORAGE_NAMESPACE}:${namespace}`, async () => {
+        const slot = await read(store, table, key, namespace, collection, recordId);
+        if (!slot?.current) throw error(404, 'Record not found');
+        if (slot.current.revision !== revision(body?.expectedRevision)
+          || (body.generationId !== undefined && body.generationId !== slot.current.generationId)) throw error(409, 'Revision conflict');
+        abort(signal);
+        // Listings use live keys. Drop the derived index once, before the last removal.
+        // A slot with older trash must survive, without an index entry for its former current value.
+        if (media && (body.lastMedia || slot.trash.length)) {
+          const index = mediaIndexOptions(table);
+          if ((await store.tryGetJson(index)).found) await store.deleteJson(index);
+        }
+        if (slot.trash.length) await store.setJson({ ...options(table, key), value: encodeSlot({ ...slot, current: null }) });
+        else await store.deleteJson(options(table, key));
+        return respond(200, { permanentlyDeleted: true, deletedRevision: slot.current.revision });
+      });
+    }
     if (parts[0] === 'records' && parts.length === 4 && ['GET', 'PUT'].includes(method)) {
       const recordId = segment(parts[3]), body = method === 'PUT' ? parseBody(init) : undefined;
       // Reads wait for queued writes of the same namespace, as with the server's write queue.

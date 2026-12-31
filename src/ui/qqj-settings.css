@@ -130,3 +130,22 @@
   border-color:var(--knot);background:color-mix(in srgb,var(--knot) 10%,var(--panel));color:var(--knot);
 }
 :host([data-bmx-theme="day"]) .bmx-settings-page{--paper:var(--bmx-input-bg);--panel:var(--bmx-surface);--bmx-glass-attention:var(--bmx-glass-waiting)}
+
+.bmx-settings-page .bmx-cleanup .settings-group-body{
+  gap:var(--qqj-space-group);padding-bottom:var(--qqj-space-section);
+  font-size:var(--qqj-font-body);line-height:1.6;color:var(--soft);overflow-wrap:anywhere
+}
+.bmx-settings-page .bmx-cleanup p{margin:0}
+.bmx-settings-page .bmx-cleanup .settings-actions{scroll-margin-block:var(--qqj-space-section)}
+.bmx-settings-page .bmx-cleanup-review{
+  min-width:0;padding:var(--qqj-space-group) 0;border-block:1px solid var(--line);
+  font-size:var(--qqj-font-caption);font-variant-numeric:tabular-nums
+}
+.bmx-settings-page .bmx-cleanup-review strong{font-size:var(--qqj-font-body);color:var(--ink)}
+.bmx-settings-page .bmx-cleanup .bmx-clear-warning{color:var(--crimson);font-size:var(--qqj-font-caption)}
+.bmx-settings-page .bmx-cleanup .settings-result{font-size:var(--qqj-font-caption)}
+.bmx-settings-page .bmx-cleanup :is(button,summary):focus-visible{outline:2px solid var(--knot);outline-offset:-2px}
+@media (pointer:coarse){
+  .bmx-settings-page .bmx-cleanup :is(button,summary){min-height:44px;touch-action:manipulation}
+  .bmx-settings-page .bmx-cleanup button{min-width:72px}
+}

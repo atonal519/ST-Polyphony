@@ -3,6 +3,20 @@ import {defaultSmellSchedule,type SmellSchedule} from '../domain/public-messages
 
 export function createPluginSettings(getContext = getHostContext) {
   return {
+    hasSmellSchedule(scopeId:string) {
+      const own=getContext()?.extensionSettings?.['st-dollars'] as {smellSchedules?:unknown}|undefined;
+      return !!own?.smellSchedules && Object.hasOwn(own.smellSchedules,scopeId);
+    },
+    clearSmellSchedule(scopeId:string) {
+      const context=getContext(), settings=context?.extensionSettings;
+      const own=settings?.['st-dollars'] as {smellSchedules?:Record<string,unknown>}|undefined;
+      if(!own?.smellSchedules||!Object.hasOwn(own.smellSchedules,scopeId))return;
+      if(!settings||typeof context?.saveSettingsDebounced!=='function')throw Error('无法重置嗅的自动新增设置。');
+      const schedules={...own.smellSchedules};
+      delete schedules[scopeId];
+      settings['st-dollars']={...own,smellSchedules:schedules};
+      try{context.saveSettingsDebounced();}catch(error){settings['st-dollars']=own;throw error;}
+    },
     getSmellSchedule(scopeId:string):SmellSchedule {
       const settings=getContext()?.extensionSettings?.['st-dollars'] as {smellSchedules?:Record<string,Partial<SmellSchedule>>}|undefined;
       const schedule=settings?.smellSchedules?.[scopeId];

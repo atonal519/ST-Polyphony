@@ -151,3 +151,46 @@ test('unavailable TT store rejects like a network failure instead of pretending 
   const unsupported = await createTauriBackendFetch(createGlobal())(API + 'trash/st-dollars');
   assert.equal(unsupported.status, 404);
 });
+
+test('TT cleanup verifies generation/revision and never deletes shared settings or another namespace',async()=>{
+  const {globalRef,store}=createGlobal(),request=createTauriBackendFetch({globalRef});
+  const world='records/st-dollars/npc-world-A/world';
+  const shared=['records/qqj/npc-world-A/world','records/st-dollars/settings/api','records/st-dollars/npc-world-B/world'];
+  const {payload}=await send(request,world,'PUT',{expectedRevision:0,data:{scopeId:'A'}});
+  for(const route of shared)await send(request,route,'PUT',{expectedRevision:0,data:{keep:true}});
+  const remove=(route,opts)=>send(request,route+'/permanent','DELETE',opts);
+  for(const route of shared.slice(0,2))assert.equal((await remove(route,{expectedRevision:1})).ok,false);
+  assert.equal((await remove(world,{expectedRevision:2})).status,409);
+  assert.equal((await remove(world,{expectedRevision:1,generationId:'stale'})).status,409);
+  assert.equal(store.files.size,4);
+  assert.deepEqual((await remove(world,{expectedRevision:1,generationId:payload.generationId})).payload,{permanentlyDeleted:true,deletedRevision:1});
+  for(const route of shared)assert.equal((await send(request,route)).payload.data.keep,true);
+  assert.equal((await send(request,world)).status,404);
+});
+
+test('TT media cleanup removes the derived directory, preserves older trash and fails closed without deleteJson',async()=>{
+  const {globalRef,store}=createGlobal(),request=createTauriBackendFetch({globalRef});
+  const item='records/st-dollars/npc-media-A/media-old-1';
+  await send(request,item,'PUT',{expectedRevision:0,data:{medium:'公告'}});
+  const [key,raw]=[...store.files].find(([key])=>key.startsWith('qqj-bainiao-v1/'));
+  const slot=JSON.parse(JSON.parse(raw).serialized);
+  slot.trash.push({saved:'older'});store.files.set(key,JSON.stringify({...JSON.parse(raw),serialized:JSON.stringify(slot)}));
+  const remove=()=>send(request,item+'/permanent','DELETE',{expectedRevision:1,lastMedia:true});
+  const original=store.api.deleteJson;
+  delete store.api.deleteJson;
+  assert.equal((await remove()).ok,false);assert.equal(store.files.size,2);
+  store.api.deleteJson=original;
+  assert.equal((await remove()).ok,true);assert.equal(store.files.size,1);
+  assert.deepEqual(JSON.parse(JSON.parse(store.files.get(key)).serialized).trash,[{saved:'older'}]);
+  assert.deepEqual((await send(request,'record-ids/st-dollars/npc-media-A')).payload,[]);
+  assert.equal((await send(request,item)).status,404);
+});
+
+test('a read-only cleanup preview never writes an index for legacy TT archives',async()=>{
+  const {globalRef,store}=createGlobal(),request=createTauriBackendFetch({globalRef});
+  await send(request,'records/st-dollars/npc-media-A/media-1','PUT',{data:{medium:'广播'},expectedRevision:0});
+  for(const key of store.files.keys())if(key.startsWith('st-dollars-media-index-v1/'))store.files.delete(key);
+  const before=new Map(store.files);
+  const result=await request(API+'record-ids/st-dollars/npc-media-A',{cache:'no-store'});
+  assert.deepEqual(await result.json(),['media-1']);assert.deepEqual(store.files,before);
+});

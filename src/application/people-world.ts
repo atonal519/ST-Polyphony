@@ -1,3 +1,4 @@
+import type { CleanupPlan } from '../storage/chat-data';
 import {stopFollowing,reconcileMatters} from '../domain/stopped-activities';
 import { readonly, shallowRef, ref } from 'vue';
 import { createDevelopmentController } from './development';
@@ -84,7 +85,11 @@ export function createPeopleWorld(deps: ControllerDependencies) {
     state.value = { ...state.value, world: { ...createEmptyWorld(), people: source?.people.map(projectSourcePerson) ?? [] }, source: { status: source?.status ?? 'error', message: source?.message ?? '读取千千结人物目录失败。' }, error: error instanceof Error ? error.message : '读取百面相世界数据失败。' };
   }
 
-  async function refresh() {
+  const clearing=ref(false);
+  async function refresh(){
+    if(!clearing.value)await readWorld();
+  }
+  async function readWorld() {
     let nextDirectory:PeopleDirectoryRead;
     try {
       nextDirectory=deps.directory.readPeople();
@@ -120,6 +125,41 @@ export function createPeopleWorld(deps: ControllerDependencies) {
       }
     })();
     return refreshRequest.done;
+  }
+
+  async function clearChatData(plan:CleanupPlan,progress:(done:number)=>void,invalidate:()=>void) {
+    const id=plan.scopeId;
+    deps.qqj.check(id);
+    if(!deps.chatData||directory?.scopeId!==id||ownState?.scopeId!==id||plan.revision!==(revision??0))
+      throw Error('世界存档已变化，请重新打开百面相再检查。');
+    if(state.value.busy||pendingRefresh||pending||historySession||trajectoryCandidate||
+      development.view.value.canSave||development.view.value.needsReload)
+      throw Error('请先处理当前的世界更新，再清除数据。');
+    clearing.value=true;
+    state.value={...state.value,busy:true};
+    let touched=false;
+    try{
+      await deps.chatData.clear(plan,done=>{touched=true;progress(done);});
+    }finally{
+      try{
+        // A failed/uncertain delete may already have committed. Never reuse pre-clear drafts or views.
+        if(touched){
+          pendingAvatars.delete(id);
+          if(checked?.scopeId===id)checked=null;
+          if(trajectoryChecked?.baseline.scopeId===id)trajectoryChecked=null;
+          trajectoryView.value={status:'idle',completed:0,modelCalls:0,message:''};
+          development.resetAfterClear(id);
+          ownState=null;revision=null;directory=null;
+          state.value={...state.value,world:createEmptyWorld(),processedThroughSeq:null,currentTimeStarted:false,report:null,diagnostics:null,error:''};
+          invalidate();
+        }
+        await readWorld();
+        development.inspect();
+      }finally{
+        state.value={...state.value,busy:false};
+        clearing.value=false;
+      }
+    }
   }
 
   async function stopActivity(scopeId:string,activityId:string) {
@@ -381,7 +421,7 @@ export function createPeopleWorld(deps: ControllerDependencies) {
   function readCurrentPeople(source:PeopleDirectoryRead){
     return ownState&&ownState.scopeId===source.scopeId?currentPeople(source.people,ownState,source.temporaryIds):source.people;
   }
-  return { readCurrentPeople, developmentView: development.view, constructWorld: development.construct, configureDevelopment: development.configure, inspectDevelopment: development.inspect, startDevelopment: development.start, onStoryCompleted: development.onCompleted, stopDevelopment: development.stop, saveDevelopment: development.save, reloadDevelopment: development.reload, trajectoryView: readonly(trajectoryView), checkTrajectory, reloadTrajectory, saveTrajectory, startTrajectory, cancelTrajectory, discardTrajectory, state: readonly(state), historyView: readonly(historyView), refresh, stopActivity, editTasteCircle, advanceToCurrent, checkHistory, startHistory, cancelHistory, confirmHistory, discardHistory };
+  return { clearChatData, clearing:readonly(clearing), readCurrentPeople, developmentView: development.view, constructWorld: development.construct, configureDevelopment: development.configure, inspectDevelopment: development.inspect, startDevelopment: development.start, onStoryCompleted: development.onCompleted, stopDevelopment: development.stop, saveDevelopment: development.save, reloadDevelopment: development.reload, trajectoryView: readonly(trajectoryView), checkTrajectory, reloadTrajectory, saveTrajectory, startTrajectory, cancelTrajectory, discardTrajectory, state: readonly(state), historyView: readonly(historyView), refresh, stopActivity, editTasteCircle, advanceToCurrent, checkHistory, startHistory, cancelHistory, confirmHistory, discardHistory };
 }
 
 function historyCandidateForSave(candidate: NpcWorldState, baseline: NpcWorldState, throughSeq: number): NpcWorldState {
