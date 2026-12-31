@@ -1,7 +1,10 @@
 import {createBainiaoClient} from '../storage/bainiao-client';
 
 export interface DiagnosticTrace {id:string;record(stage:string,details?:Record<string,unknown>):void;protect(values:string[]):void}
-export interface DevelopmentDiagnostics {begin(trigger:string,details?:Record<string,unknown>):DiagnosticTrace}
+export interface DevelopmentDiagnostics {
+  begin(trigger:string,details?:Record<string,unknown>):DiagnosticTrace;
+  prepareClear?(scopeId:string):Promise<{count:number;revision:number;apply():Promise<void>}>;
+}
 export function recordDiagnostic(trace:DiagnosticTrace|undefined,stage:string,details:Record<string,unknown>|(()=>Record<string,unknown>)={}) {try{if(trace)trace.record(stage,typeof details==='function'?details():details);}catch{/* Evidence must never change the business result. */}}
 export function protectDiagnostic(trace:DiagnosticTrace|undefined,values:string[]) {try{trace?.protect(values);}catch{/* Optional diagnostics only. */}}
 export function beginDiagnostic(diagnostics:DevelopmentDiagnostics|undefined,trigger:string,details:Record<string,unknown>={}):DiagnosticTrace|undefined {try{return diagnostics?.begin(trigger,details);}catch{return undefined;}}
@@ -52,7 +55,28 @@ export function createDevelopmentDiagnostics({client=createBainiaoClient(),recor
     }catch{loaded=false;dirty=false;try{console.warn('[百面相诊断] 本次诊断未保存，业务结果不受影响。');}catch{/* No diagnostic exception escapes. */}}
     finally{running=false;}
   }
-  return{begin(trigger,details={}){
+  // Diagnostics share one bounded document across chats. Keep unscoped and other chats' runs.
+  async function prepareClear(scopeId:string) {
+    const idle=()=>{if(running||dirty||scheduled)throw Error('诊断正在保存，请稍后重新检查。');};
+    idle();
+    const saved=await client.get('diagnostics-development',recordId) as {revision:number;data:Document}|null;
+    if(saved&&(!Number.isSafeInteger(saved.revision)||saved.revision<1||saved.data?.schemaVersion!==1||!Array.isArray(saved.data.runs)))
+      throw Error('无法核对诊断记录，请稍后再试。');
+    const existing=saved?.data.runs??[];
+    const kept=existing.filter(item=>item.scopeId!==scopeId);
+    const count=existing.length-kept.length;
+    return {count,revision:saved?.revision??0,async apply(){
+      idle();
+      // Invalidate even after an uncertain acknowledgement so a later write cannot resurrect old traces.
+      runs=runs.filter(item=>item.scopeId!==scopeId);
+      loaded=false;
+      if(saved&&count){
+        const result=await client.put('diagnostics-development',recordId,{...saved.data,runs:kept},saved.revision) as {revision?:number};
+        if(result?.revision!==saved.revision+1)throw Error('未能确认诊断清除结果。');
+      }
+    }};
+  }
+  return{prepareClear,begin(trigger,details={}){
     const secrets:string[]=[];
     const redact=(text:string)=>{
       let value=text;

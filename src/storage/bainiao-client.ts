@@ -13,12 +13,12 @@ let tauriFetch: typeof fetch | undefined;
 const defaultFetch: typeof fetch = (...args) => isTauriTavern() ? (tauriFetch ??= createTauriBackendFetch())(...args) : fetch(...args);
 
 export function createBainiaoClient({ fetchImpl = defaultFetch, getHeaders = () => getHostContext()?.getRequestHeaders?.() as HeadersInit ?? {}, baseUrl = '' }: { fetchImpl?: typeof fetch; getHeaders?: () => HeadersInit; baseUrl?: string } = {}) {
-  async function request(path:string,method:'GET'|'PUT'|'POST',body?:unknown,diagnostic?:DiagnosticTrace) {
+  async function request(path:string,method:'GET'|'PUT'|'POST'|'DELETE',body?:unknown,diagnostic?:DiagnosticTrace,noStore=false) {
     const url = `${baseUrl.replace(/\/$/, '')}/api/plugins/st-bainiaodata/v1/${path}`;
     let response: Response;
     let raw: string;
     try {
-      response = await fetchImpl(url, { method, headers: body === undefined ? getHeaders() : jsonRequestHeaders(getHeaders()), ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      response = await fetchImpl(url, { method, ...(noStore?{cache:'no-store'}:{}), headers: body === undefined ? getHeaders() : jsonRequestHeaders(getHeaders()), ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       raw = await response.text();
     } catch(error) {recordDiagnostic(diagnostic,'storage-failed',diagnosticError(error));throw new StorageError(0, 'network_error', '白鳥数据连接失败，请重新读取当前数据后再继续。'); }
     let payload: Record<string, unknown> = {};
@@ -27,7 +27,7 @@ export function createBainiaoClient({ fetchImpl = defaultFetch, getHeaders = () 
     recordDiagnostic(diagnostic,'storage-response',()=>({httpStatus:response.status,returnedRevisionPresent:Object.hasOwn(payload,'revision'),ackRevision:typeof payload.revision==='number'?payload.revision:null,returnedDataPresent:Object.hasOwn(payload,'data'),code:response.ok?'':payload.error}));
     if (!response.ok) {
       const code = String(payload.error ?? (response.status === 409 ? 'conflict' : 'storage_error'));
-      const message = response.status === 409 ? '数据已被其他更新修改，请重新读取后再推进。' : method !== 'PUT' ? '读取百面相数据失败，请重新打开页面后再试。' : response.status === 0 ? '保存结果暂时无法确认，请重新读取当前数据。' : '保存百面相数据失败，请重新读取当前数据后再决定下一步。';
+      const message = response.status === 409 ? '数据已被其他更新修改，请重新读取后再推进。' : method === 'DELETE' ? '未能确认删除，请重新检查当前聊天。' : method !== 'PUT' ? '读取百面相数据失败，请重新打开页面后再试。' : response.status === 0 ? '保存结果暂时无法确认，请重新读取当前数据。' : '保存百面相数据失败，请重新读取当前数据后再决定下一步。';
       throw new StorageError(response.status, code, message);
     }
     return {payload,status:response.status};
@@ -39,10 +39,15 @@ export function createBainiaoClient({ fetchImpl = defaultFetch, getHeaders = () 
     return payload;
   }
   return {
-    async listRecordIds(collection:string):Promise<{ids:string[];complete:boolean}> {
-      const {payload,status}=await request('record-ids/st-dollars/'+encodeURIComponent(collection),'GET');
+    async listRecordIds(collection:string,noStore=false):Promise<{ids:string[];complete:boolean}> {
+      const {payload,status}=await request('record-ids/st-dollars/'+encodeURIComponent(collection),'GET',undefined,undefined,noStore);
       if(!Array.isArray(payload))throw new StorageError(status,'invalid_response','白鳥返回的消息目录无法读取。');
-      return {ids:payload.filter((id):id is string=>typeof id==='string'),complete:status!==206};
+      return {ids:payload.filter((id):id is string=>typeof id==='string'),complete:status===200&&payload.every(id=>typeof id==='string')};
+    },
+    async removePermanent(collection:string, id:string, expectedRevision:number, options:{generationId?:string;lastMedia?:boolean}={}) {
+      const {payload}=await request(record(collection,id)+'/permanent','DELETE',{expectedRevision,...options});
+      if(payload.permanentlyDeleted!==true||payload.deletedRevision!==expectedRevision)
+        throw new StorageError(200,'invalid_response','未能确认删除，请重新检查当前聊天。');
     },
     async get(collection: string, id: string) {
       try { return (await request(record(collection,id),'GET')).payload; }

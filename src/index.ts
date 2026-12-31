@@ -21,6 +21,7 @@ import { createStoryInputReader } from '@/host/story-input';
 import { createStoryHistoryReader } from '@/host/story-history';
 import { createWorldRepository } from '@/storage/world-repository';
 import { createBainiaoClient } from '@/storage/bainiao-client';
+import { createChatData } from '@/storage/chat-data';
 import { createPublicMessageRepository } from '@/storage/public-message-repository';
 import { createConfigService } from '@/models/config';
 import { createModelRequester } from '@/models/client';
@@ -43,8 +44,9 @@ const repository = createWorldRepository(bainiao);
 const config = createConfigService();
 const enabledSettings = createPluginSettings();
 const buildRevision = new URL(import.meta.url).searchParams.get('rev');
+const diagnostics=createDevelopmentDiagnostics({version:buildRevision?`${version}+${buildRevision}`:version});
 const dependencies = {
-  diagnostics:createDevelopmentDiagnostics({version:buildRevision?`${version}+${buildRevision}`:version}),
+  diagnostics, chatData:createChatData(bainiao,qqj.scope,enabledSettings,diagnostics),
   qqj, directory: qqj.people, repository, publicMessages: createPublicMessageRepository(bainiao), story: createStoryInputReader(), history: createStoryHistoryReader(), readiness:createQQJReadinessReader(), config,
   createModelRequester,
   materials: materialReader,
