@@ -93,6 +93,17 @@ export function hearingSections(world:WorldSnapshot):HearingSection[]{
     const fresh=id===windows.current;
     (fresh?current:echoes).push({id:'event:'+event.id,activity:null,body,people,earlierProgress:[],current:fresh,floor:windows.floor(id)});
   }
+  for(const line of world.offstage??[]){
+    const latest=line.turns.at(-1);
+    if(!latest||!windows.order.has(latest.windowId))continue;
+    const people=world.people.filter(p=>p.id===line.personId);
+    if(!people.length)continue;
+    const fresh=latest.windowId===windows.current;
+    const label=line.settled?'幕后收束':'幕后进展';
+    const earlierProgress=line.turns.slice(0,-1).reverse().map(step=>({id:step.windowId,body:sentenceBody(step.text)}));
+    (fresh?current:line.settled?echoes:pending).push({id:'offstage:'+line.personId,activity:null,
+      people,body:label+' · '+sentenceBody(latest.text),earlierProgress,current:fresh,floor:windows.floor(latest.windowId)});
+  }
   for(const row of hearingActivities(world,windows)){
     if(row.current)current.push(row);
     else if(row.activity.status==='completed')echoes.push(row);

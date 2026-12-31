@@ -112,8 +112,16 @@ export interface DevelopmentAtmosphere {
   storyTime?: StoryTime;
 }
 
+/** Author-only milestones. No event, participant knowledge or publication. */
+export interface OffstageLine {
+  personId:string;
+  turns:Array<{windowId:string;until:string;text:string}>;
+  settled:boolean;
+}
+
 /** The plugin's facts. Graph data is projected from this snapshot and is never stored separately. */
 export interface WorldSnapshot {
+  offstage?:OffstageLine[];
   id: string | null;
   storyTime: StoryTime | null;
   people: Person[];

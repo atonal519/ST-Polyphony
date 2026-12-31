@@ -60,8 +60,17 @@ export function matterTerms(record:Matter):string[] {
 export class MaterialsNotReadyError extends Error {}
 /** One shared pool covers personal affairs and explicit social contexts; story remains a separate constraint. */
 export async function collectLifeMaterials(people: SourcePerson[], state: NpcWorldState, reader: QuestionMaterialReader, throughSeq: number | null, options:{partial?:boolean;focusActivityIds?:string[];turns?:StoryTurn[]}={}) {
-  const bindings=new Map(people.flatMap(person=>{const id=person.qqjPersonId??person.id;return decodeQQJPersonId(id)?[[person.id,id] as const]:[];}));
-  const worldIds=new Map([...bindings].map(([id,binding])=>[binding,id]));
+  const bindings=new Map(people.flatMap(person=>{const id=person.qqjPersonId??person.id;return !person.inferredProvider&&decodeQQJPersonId(id)?[[person.id,id] as const]:[];}));
+  // A stable entity can have only one personal seat. Neither a matching
+  // display name nor the order of directory entries breaks an ambiguous tie.
+  const worldIds=new Map<string,string>();
+  const ambiguous=new Set<string>();
+  for(const [id,binding] of bindings){
+    if(worldIds.has(binding))ambiguous.add(binding);
+    worldIds.set(binding,id);
+  }
+  for(const [id,binding] of bindings)if(ambiguous.has(binding))bindings.delete(id);
+  for(const binding of ambiguous)worldIds.delete(binding);
   const boundPeople=people.filter(person=>bindings.has(person.id));
   if(!boundPeople.length)return {materials:[],readCount:0,requestedCharacters:0,characters:0};
   const known = new Set(boundPeople.map(person=>person.id));
@@ -96,7 +105,12 @@ export async function collectLifeMaterials(people: SourcePerson[], state: NpcWor
     requests=[...base.map(personIds=>({personIds,question:'',maxCharacters:Math.floor(baseBudget/base.length)})),...themes.map(topic=>({...topic,maxCharacters:Math.floor(24000/themes.length)}))].map(request=>({...request,personIds:request.personIds.map(id=>bindings.get(id)!)}));
   }
   const rawReads=reader.readForQuestions?await reader.readForQuestions(requests,{throughSeq}):await (async()=>{const result:QuestionMaterialRead[]=[];for(const request of requests)result.push(await reader.readForQuestion(request));return result;})();
-  const reads=rawReads.map(read=>({...read,materials:read.materials.map(material=>({...material,personId:worldIds.get(material.personId)??material.personId}))}));
+  const reads=rawReads.map((read,i)=>({...read,materials:read.materials.flatMap(material=>{
+    const personId=worldIds.get(material.personId);
+    if(!personId||!requests[i]?.personIds.includes(material.personId)||
+        read.materials.filter(m=>m.personId===material.personId).length!==1)return [];
+    return [{...material,personId}];
+  })}));
   const failed=reads.find(read=>read.status==='error');
   const ready=reads.filter(read=>read.status==='ready'||read.status==='empty');
   if(failed&&!ready.length&&!options.partial)throw new Error(failed.message||'读取人物已有资料失败，请重新更新。');

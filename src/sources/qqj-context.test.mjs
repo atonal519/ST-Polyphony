@@ -132,3 +132,14 @@ test('omits duplicate actor results instead of choosing an ambiguous version', a
   assert.equal(result.coverage.partial, true);
   assert.match(result.message, /重复且归属不明确/);
 });
+
+test('a corrected branch can reuse every floor locator without reusing the old actor context',async()=>{
+  const env=makeBridge(response({anchor:{headCheckpointId:'old'}}));
+  const bridge=Object.values(env.getGlobals())[0];
+  bridge.getSnapshot=()=>({status:'ready',identity,memory:{headCheckpointId:'new',floors:[{floorId:'floor-3',messageIndex:2}]}});
+  const reader=createQQJQuestionMaterialReader(env);
+  const [read]=await reader.readForQuestions([{question:'',personIds:[encodeQQJPersonId('qqj-chat','a')],maxCharacters:500}],{throughSeq:4});
+  assert.deepEqual(read.materials,[]);
+  assert.equal(read.routerText,'');
+  assert.equal(env.calls.readContext.length,1);
+});

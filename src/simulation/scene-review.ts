@@ -1,3 +1,4 @@
+import {uniqueReader} from './life-context';
 import {overlapsInternalQuote,circleProfiles,readCircleReview,sceneCircleInstructions,type CircleChange} from './circle-life';
 import type {DueMatter} from '../sources/qqj-world';
 import {sceneRoster,type ModelRequester,type StoryInput,type StoryTurn} from '../application/contracts';
@@ -56,7 +57,7 @@ export async function reviewScene(input:DevelopmentInput&{prepared?:DevelopmentP
     const unchecked=sourceSeqs.filter(seq=>freshAI.has(seq)&&!castByFloor.some(row=>row.seq===seq&&row.personIds.includes(personId)));
     return unchecked.length?[{personId,sourceSeqs:unchecked}]:[];
   });
-  const bindings=new Map(people.map(p=>[p.qqjPersonId??p.id,p.id]));
+  const bindings=new Map(people.filter(p=>uniqueReader(people,p.id)).map(p=>[p.qqjPersonId??p.id,p.id]));
   const candidates=(input.dueMatters??[]).map((row,i)=>({
     key:'m'+i,at:row.at,description:row.description,needsClock:row.needsClock,
     single:row.personIds.length===1,personIds:row.personIds.flatMap(id=>bindings.get(id)??[]),

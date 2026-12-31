@@ -63,6 +63,8 @@ function errorMessage(value: unknown, fallback: string): string {
 export function createQQJQuestionMaterialReader({
   getGlobals = () => globalThis as typeof globalThis & { qqj_v3_public_bridge_v1?: unknown },
 }: { getGlobals?: () => { qqj_v3_public_bridge_v1?: unknown } } = {}): QuestionMaterialReader {
+  // Keep the version proof outside the display contract and serialized prompts.
+  const versions=new WeakMap<QuestionMaterialRead,unknown>();
   const reader:QuestionMaterialReader = {
     async readForQuestion(request: QuestionMaterialRequest): Promise<QuestionMaterialRead> {
       const decoded = request.personIds.map(decodeQQJPersonId);
@@ -148,11 +150,13 @@ export function createQQJQuestionMaterialReader({
         else if (cleanText(response.routerText)) messages.push('已读取作者侧背景，但没有返回所选人物的状态或相关经历。');
         else messages.push('当前没有可读取的状态或相关经历。');
       }
-      return result(hasActorText || cleanText(response.routerText) ? 'ready' : 'empty', messages.join(' ') || '已读取所选人物的相关资料。', {
+      const read=result(hasActorText || cleanText(response.routerText) ? 'ready' : 'empty', messages.join(' ') || '已读取所选人物的相关资料。', {
         routerText: cleanText(response.routerText),
         materials,
         coverage: { partial, cseStatus },
       });
+      versions.set(read,record(response.anchor)?.headCheckpointId);
+      return read;
     },
     async readForQuestions(requests, {throughSeq}) {
       const bridge=record(getGlobals().qqj_v3_public_bridge_v1) as unknown as PublicBridge|null;
@@ -161,7 +165,15 @@ export function createQQJQuestionMaterialReader({
       const reads:QuestionMaterialRead[]=[];
       for(const request of requests)reads.push(await reader.readForQuestion(request));
       const chatIds=[...new Set(requests.flatMap(request=>request.personIds.map(id=>decodeQQJPersonId(id)?.qqjChatId).filter(Boolean)))];
-      return boundContextReads(reads,snapshot,throughSeq,chatIds.length===1?chatIds[0]!:null);
+      const head=record(record(snapshot)?.memory)?.headCheckpointId;
+      // Two edits in one floor can share every locator. Never date an older
+      // or newer record using the other edition's source map.
+      const coherent=reads.map(read=>{
+        const version=versions.get(read);
+        if(head===version||head==null&&version==null)return read;
+        return {...read,routerText:'',materials:[],coverage:{...read.coverage,partial:true}};
+      });
+      return boundContextReads(coherent,snapshot,throughSeq,chatIds.length===1?chatIds[0]!:null);
     },
   };
   return reader;

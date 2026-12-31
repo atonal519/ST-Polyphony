@@ -1569,3 +1569,138 @@ test('confirmed temporary people pause otherwise valid sealed mail without sendi
     }
   }
 });
+
+test('幕后支线沿已排个人机会推进、停顿并收束，普通请求、传话和正文注入均隔离',async()=>{
+ const {projectWorldState}=await import('../domain/world-state.ts');
+ const {hearingSections}=await import('../ui/hearing-activities.ts');
+ const {hearingScenePrompt}=await import('../host/hearing-injection.ts');
+ const f=fixture();
+ f.people[0].displayName='修琴师';
+ f.people[0].foundationFields={interests:'修复旧琴',motivations:'办独奏会'};
+ f.state.activities=[];f.state.events=[];f.state.knowledge=[];
+ f.state.foundation.groups=[];
+ f.state.life={lastConsidered:{a:2},opportunityMinutes:{a:600},intentions:{},seenMedia:{}};
+ const calls=[],secret='旧琴音柱断了';
+ let attempts=0;
+ for(let k=0;k<6;k++){
+  const before=calls.length;
+  const out=await runLifeTurn(f,options(async({instructions,input})=>{
+   calls.push(input);
+   assert.equal(input.people.length,1);
+   if(!input.previous){
+    assert.doesNotMatch(JSON.stringify(input),/旧琴音柱断了|独奏会取消/);
+    return {quietReason:'无事'};
+   }
+   assert.match(instructions,/幕后/);
+   assert.doesNotMatch(JSON.stringify(input),/私念|蓝瓷瓶|圈子|联系人/);
+   if(!attempts++)assert.deepEqual(input.previous,[]);
+   else assert.equal(input.previous.at(-1).text,secret);
+   if(attempts===2)return {quietReason:'还在积攒材料'};
+   return {offstage:{step:attempts===1?'turn':'end',text:attempts===1?secret:'独奏会取消，旧琴改作练习琴'},
+    events:[{key:'x',participantIds:['a'],description:secret,publicCue:secret}],
+    activities:[{key:'y',participantIds:['a'],status:'active',description:secret}],
+    plans:[{text:secret}],deliveries:[{toPersonId:'b',eventId:'x',claim:secret}],knowledge:[{eventId:'x',personId:'a',reason:secret}]};
+  }));
+  assert.equal(calls.length,before+1);
+  assert.equal(out.state.life.offstage[0].turns.length,k>=4?2:1);
+  const {life,...ordinary}=out.state;
+  assert.doesNotMatch(JSON.stringify(ordinary),/旧琴音柱断了|独奏会取消/);
+  assert.deepEqual([ordinary.events,ordinary.activities,ordinary.knowledge],[[],[],[]]);
+  assert.equal(life.intentions.a,undefined);
+  assert.doesNotMatch(JSON.stringify(personalView({...f,state:out.state},{actors:[f.people[0]]})),/旧琴音柱断了/);
+  assert.doesNotMatch(JSON.stringify(personalView({...f,state:out.state},{actors:f.people.slice(0,2)})),/旧琴音柱断了/);
+  const world=projectWorldState('q',f.people.map(p=>({id:p.id,name:p.displayName})),out.state);
+  assert.equal(hearingScenePrompt(world,'修琴师正在擦拭旧琴',99),'');
+  const row=hearingSections(world).flatMap(group=>group.rows).find(row=>row.id==='offstage:a');
+  assert.match(row.body,k>=4?/幕后收束/:/幕后进展/);
+  if(k>=4)assert.match(row.earlierProgress[0].body,/旧琴音柱断了/);
+  advance(f,out,new Date(Date.UTC(2026,4,12,10+48*(k+1))).toISOString().slice(0,16));
+ }
+ assert.equal(attempts,3);
+});
+
+test('offstage private envelope uses the development wire, respects a live player and discards ordinary payloads',async()=>{
+ const {createModelRequester}=await import('../models/client.ts');
+ for(const player of [false,true]){
+  const f=fixture();
+  const who=player?'persona:actor':'a',actor=f.people[0];
+  actor.id=who;
+  if(player)actor.specialRole='user';
+  actor.foundationFields={interests:'装订古书'};
+  f.prepared.materials[0].materials[0].personId=who;
+  f.state.foundation.groups=[];
+  f.state.activities=[];f.state.events=[];f.state.knowledge=[];
+  f.state.life={lastConsidered:{[who]:1},opportunityMinutes:{[who]:600},intentions:{},seenMedia:{}};
+  const profile={url:'https://example.invalid',model:'offline',key:'local'};
+  let count=0;
+  const model=createModelRequester({primary:profile,secondary:profile},{generate:async(spec,messages)=>{
+   count++;
+   assert.equal(spec,profile);
+   const data=JSON.parse(messages[1].content);
+   assert.equal(data.people.length,1);
+   assert.equal(Object.hasOwn(data,'previous'),!player);
+   if(player)return '{"quietReason":"回家"}';
+   assert.equal(data.people[0].interests,'装订古书');
+   assert.match(messages[0].content,/offstage/);
+   return JSON.stringify({development:{events:[{key:'a',participantIds:[data.people[0].id],description:'夹带共同动作'}],
+    plans:[{text:'夹带行动'}],readMedium:'广播',deliveries:[{claim:'夹带私信'}]}});
+  }});
+  const out=await runLifeTurn(f,options(null,{model}));
+  assert.equal(count,1);
+  assert.doesNotMatch(JSON.stringify(out.state),/夹带/);
+  assert.equal(out.state.life.offstage,undefined);
+  assert.equal(Boolean(out.state.life.offstageAttempt),!player);
+ }
+});
+
+test('a due owner outside preparation keeps the same slot without opening the calendar or requesting unrelated materials',async()=>{
+ const {encodeQQJPersonId}=await import('../sources/qqj-person-id.ts');
+ const f=fixture(),actor=f.people[2],binding=encodeQQJPersonId('q','only-c');
+ actor.qqjPersonId=binding;
+ f.prepared.materialPersonIds=['a'];
+ f.prepared.materials[0].materials=f.prepared.materials[0].materials.slice(0,1);
+ f.scene.currentClock=f.state.storyTime.text;
+ const read=()=>reviewScene({...f,dueMatters:[{at:'2026-05-12T09:00',description:'秘记：金匣密码',personIds:[binding]}]},
+   {request:async()=>({stages:f.scene.stages,endClock:f.scene.currentClock})});
+ f.scene=await read();
+ assert.deepEqual(f.scene.duePersonIds,['c']);
+ f.scheduled=new Set(f.scene.duePersonIds);
+ const reads=[],packets=[];
+ await runLifeTurn(f,options(async({input})=>{
+  packets.push(input);
+  return {quietReason:'照常巡营'};
+ },{materials:{async readForQuestions(requests){
+   reads.push(requests.flatMap(r=>r.personIds));
+   return requests.map(()=>({status:'empty',message:'',routerText:'金匣密码',materials:[],coverage:{partial:false}}));
+ }}}));
+ assert.deepEqual(reads,[[binding]]);
+ assert.deepEqual(packets.map(r=>r.people.map(p=>p.id)),[['c']]);
+ assert.doesNotMatch(JSON.stringify(packets),/金匣密码|秘记|dueMatters|私念a|蓝瓷瓶/);
+ f.people[0].qqjPersonId=binding;
+ assert.deepEqual((await read()).duePersonIds,[]);
+ delete f.people[0].qqjPersonId;
+ actor.inferredProvider=true;
+ assert.deepEqual((await read()).duePersonIds,[]);
+});
+
+test('one owner may use their ordinary state and profile; a repeated or inferred provider cannot lend private material',async()=>{
+ const {encodeQQJPersonId}=await import('../sources/qqj-person-id.ts');
+ const f=fixture(),actor=f.people[2],peer=f.people[1];
+ actor.displayName=peer.displayName;
+ actor.qqjPersonId=encodeQQJPersonId('q','pilot');
+ actor.presentationSource={personality:'言简意赅',relations:''};
+ actor.foundationFields={identity:'教师',life:'白天上课',interests:'制茶',motivations:'办茶会'};
+ f.prepared.materials[0].materials[2].stateText='本人资料：要先办茶会\n作者塑造参考：全览暗记';
+ const solo=()=>personalView(f,{actors:[actor]});
+ assert.equal(solo().people[0].personality,'言简意赅');
+ assert.equal(solo().people[0].identity,'教师');
+ assert.equal(solo().people[0].life,'白天上课');
+ assert.match(JSON.stringify(solo().personal),/本人资料/);
+ assert.doesNotMatch(JSON.stringify(solo()),/全览暗记|私念a/);
+ assert.doesNotMatch(JSON.stringify(personalView(f,{actors:[actor,peer]})),/本人资料|私念c|白天上课/);
+ peer.qqjPersonId=actor.qqjPersonId;
+ assert.deepEqual(solo().personal,{current:[],history:[]});
+ delete peer.qqjPersonId;
+ actor.inferredProvider=true;
+ assert.deepEqual(solo().personal,{current:[],history:[]});
+});

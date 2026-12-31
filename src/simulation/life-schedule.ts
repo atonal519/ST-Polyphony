@@ -151,7 +151,8 @@ export function planLife(input:Round){
     // A file, a name in a paragraph or membership in a group does not imply work.
     const intention=plans.some(plan=>!plan.at&&!plan.review&&!plan.invitationId);
     const revisit=plans.some(plan=>plan.review==='considered');
-    const initiative=hasDetail(fields?.interests)||hasDetail(fields?.motivations);
+    const continuing=state.life?.offstage?.some(row=>row.personId===id&&!row.settled);
+    const initiative=continuing||hasDetail(fields?.interests)||hasDetail(fields?.motivations);
     const personal=work.some(a=>a.participantIds.length===1);
     const followUp=soloNext.has(id)&&reflect.has(id);
     if(personal||intention||revisit||initiative||followUp){

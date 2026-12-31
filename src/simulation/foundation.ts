@@ -2,14 +2,14 @@ import {readClimate} from './circle-life';
 import type {SourcePerson} from '../domain/source-people';
 import type {NpcWorldState} from '../domain/world-state';
 import type {SourceRef,SimulationWindow} from '../domain/world';
-import {CONSTRUCTION_REFERENCE_PREFIX,foundationFields,hasIndependentFoundationSource,hasManualDisposition,mergeWorldPeople,type FoundationPerson,type SocialGroup,type WorldRelation,type WorldFoundation} from '../domain/world-foundation';
+import {currentPlayer,samePlayerText,CONSTRUCTION_REFERENCE_PREFIX,foundationFields,hasIndependentFoundationSource,hasManualDisposition,mergeWorldPeople,type FoundationPerson,type SocialGroup,type WorldRelation,type WorldFoundation} from '../domain/world-foundation';
 import type {StoryInput,WorldSettings} from '../application/contracts';
 import {asObject,list,newId,strings} from './trajectory';
 import {decodeQQJPersonId} from '../sources/qqj-person-id';
 import {mentionsName,narrativeEvidence,normalizedMention,uniqueStoryNames} from './story-evidence';
 import {returnedIdentity} from './returned-identity';
 
-export const PERSON_BINDING_INSTRUCTIONS='有明确依据确认同一人时，people只返一条，id沿已有底账，qqjPersonId用本次QQJ目录中对应人物的代号。同名、别名和共用书条只供核对。';
+export const PERSON_BINDING_INSTRUCTIONS='在册玩家沿用输入 id，不另建同一人的新 key。确有同名异人时分开登记，给独立身份和来源。有明确依据确认同一人时，people只返一条，id沿已有底账，qqjPersonId用本次QQJ目录中对应人物的代号。同名、别名和共用书条只供核对。';
 
 export const FOUNDATION_CONTRACT=`${PERSON_BINDING_INSTRUCTIONS}
 foundation含people/groups/relations三个数组。people旧人用id，新实名人物用key/name/aliases及identity身份职责、motivations长期在意、disposition处事原则、interests兴趣、life生活约束五个简短块，未知留空。foundationPersonalityPendingPersonIds列自动性格待补人物；已有底账也须在本次正常foundation.people中尽力补disposition，复用本批资料，不索要额外请求。性格只引用本人档案、本人实际参与的已给有效经历，或确实出现本人姓名/唯一别名的引用正文；别人出场不能为本人背书。已有性格保主干，新行为明确揭示处事方式时就融入原简短性格，例如反复核账且主动指出多付，凝练为“核账细致，发现多付会直说”；字数保持紧凑，不逐轮重复扩写。当前情绪不等于长期性格，不按姓名、职业猜人格；未知可以暂空，无新依据沿用旧值，省略/空/坏返回不清除已有性格。QQJ人工性格字段含明确留空优先，不回写QQJ。性格和私密经历仅为作者人设约束，不向共享风向泄露个人心思或授予旁人知情。听的people从本次已给本人资料、正式正文或已存有效event id取据，同答新事件留到后续正常轮次再作性格依据；char/NPC同规则，不抄全档案，不输出NSFW/外貌栏目。资料中的未出场实名人物也可建，不按同名合并；未命名成员只留群说明，不造人物。groups每项id或key/name/description/members:[{personId,role可选}]，成员可引用同答people.key；为每个新群独立取名，先看成员长期相聚的实际缘由，从自己圈内的共同地点、活动、渊源或习惯找最有辨识度的线索。不照抄其他圈名的格式，不拼成员姓名，不用泛称、即兴情绪或当日事件充当名字；先按明确关系与共同工作、生活、长期往来形成圈，有稳定共同事由和真实联系即使尚未命名也可归纳；description简述纽带、相处方式、成员关切差异及已有约束。可重叠归属，不按char连接全部人合圈，同职业/同场/作者栏目不自动成群。已有圈重命名或细化说明沿旧id；只回新增或实际变化，未变省略沿用。relations每项id或key/fromPersonId/toPersonId/fromRole/toRole/directed；独立两人关系不必造群；群/关系与当前情绪分开，不自动知情。每个新增/变更项必须sourceIds选input.foundationSources.id，或sourceSeqs选本批正式正文，或basisEventIds选真实给过且有效事件。静态资料或有效既有经历的归纳可省新增断言，或assertedPersonIds:[]/assertsUser:false；显式stageKey须有效。正式本批正文事实用sourceSeqs；新的场外社会变化用有效basisEventIds及stageKey/assertedPersonIds/assertsUser，不能拿书源代替新事件。省略不删除；退群用members项status:"left"，解散群/结束关系用旧id/status:"ended"，保旧经历。输入members中toWindowId表示已经离开，endedWindowId表示群或关系已经结束，不能当当前有效关系。改变关系角色请结束旧id并用新key建立，不以旧id覆写角色。人工项不覆盖。不返回假来源；局部key只指本答真正声明的新项。`;
@@ -102,7 +102,7 @@ export function applyFoundation(input:{people:SourcePerson[];state:NpcWorldState
  const placeholder=(value:unknown)=>typeof value==='string'&&/^\s*<[^<>]+>\s*$/.test(value);
  const declaredKey=(value:unknown)=>typeof value==='string'&&Boolean(value.trim())&&!placeholder(value);
  const keyCounts=new Map<string,number>();
- if(options.construction)for(const table of ['people','groups','relations'])for(const row of list(data[table]))if(!Object.hasOwn(row,'id')&&declaredKey(row.key))keyCounts.set(row.key,(keyCounts.get(row.key)??0)+1);
+ for(const table of ['people','groups','relations'])for(const row of list(data[table]))if(!Object.hasOwn(row,'id')&&declaredKey(row.key))keyCounts.set(row.key,(keyCounts.get(row.key)??0)+1);
  const ambiguous=(row:Record<string,any>)=>options.construction&&!Object.hasOwn(row,'id')&&(keyCounts.get(row.key)??0)>1;
  const manual=(old:{sources:SourceRef[]}|undefined)=>old?.sources.some(source=>source.kind==='manual');
  const names=uniqueStoryNames([
@@ -122,6 +122,30 @@ export function applyFoundation(input:{people:SourcePerson[];state:NpcWorldState
   const bind=provider&&typeof row?.id==='string'&&row.id!==provider.id&&people.has(row.id);
   return {item,row,provider,bind};
  });
+ const player=currentPlayer(input.people);
+ // A new key is sometimes a second spelling for the player row in the
+ // same response. Pre-index the explicit seat so reply order cannot matter.
+ const playerRows=player?personRows.filter(e=>e.row?.id===player.id):[];
+ const normalize=(value:unknown)=>typeof value==='string'?normalizedMention(value):'';
+ function repeatsPlayer(row:Record<string,any>,sources:SourceRef[]){
+  if(!player||!declaredKey(row.key)||row.qqjPersonId||row.id||row.specialRole&&row.specialRole!=='user'&&row.specialRole!=='none'||
+     !samePlayerText(row.name,player.displayName)||knownPeople.has(row.key)||keyCounts.get(row.key)!==1||
+     live.has(row.key)||input.people.some(person=>person.id!==player.id&&samePlayerText(person.displayName,row.name)))return false;
+  if(list(data?.relations).some(edge=>[edge.fromPersonId,edge.toPersonId].includes(row.key)&&
+      [edge.fromPersonId,edge.toPersonId].includes(player.id)))return false;
+  if(sources.some(s=>s.kind==='world-book'||s.kind==='manual'||s.kind==='plugin'&&s.id!==player.source.id||
+     s.kind==='character'&&s.id!==player.id))return false;
+  const owner=playerRows.length===1?playerRows[0]?.row:undefined;
+  const identity=normalize(row.identity);
+  const selfSource=sources.some(s=>s.id===player.id&&player.source.id===player.id);
+  const reference=owner?.identity??people.get(player.id)?.identity??player.identityDescription;
+  if(identity&&normalize(reference)&&identity!==normalize(reference))return false;
+  if(selfSource)return true;
+  if(!identity||identity!==normalize(reference))return false;
+  const saved=people.get(player.id);
+  const cited=owner?sourceFor(owner,saved):saved?.sources??[];
+  return cited.length>0&&sources.every(s=>cited.some(other=>other.kind===s.kind&&other.id===s.id));
+ }
  const proposedBindings=personRows.filter(entry=>entry.bind);
  const acceptedBindings=new Map<string,string>();
  // Validate explicit pairs before a sibling can use the same provider ID as its own record.
@@ -133,8 +157,8 @@ export function applyFoundation(input:{people:SourcePerson[];state:NpcWorldState
   const providedRef=typeof row.id==='string'?row.id:provider?.id;
   const canonical=providedRef?acceptedBindings.get(providedRef):undefined;
   const reference=canonical??providedRef;
-  const old=reference?people.get(reference):undefined;
-  const external=bind?provider:providedRef?live.get(providedRef):undefined;
+  let old=reference?people.get(reference):undefined;
+  let external=bind?provider:providedRef?live.get(providedRef):undefined;
   if(row.id&&!old&&!external){reject('person',row,'identity');continue;}
   if(bind&&provider&&old){
    if(provider.qqjPersonId!==provider.id||provider.source.kind!=='plugin'||provider.source.id!==provider.id){
@@ -151,6 +175,16 @@ export function applyFoundation(input:{people:SourcePerson[];state:NpcWorldState
   const sources=sourceFor(row,canonical?undefined:old);
   const name=canonical?old?.name:typeof row.name==='string'&&row.name.trim()?row.name.trim():old?.name??external?.displayName;
   if(options.construction&&(placeholder(name)||!old&&!external&&!declaredKey(row.key))){reject('person',row,'fields');continue;}
+  if(!old&&!external&&player&&repeatsPlayer(row,sources)){
+   if(playerRows.length){
+    // A sibling already supplies the fields. Only the new local reference
+    // is needed for activities, group members, and both ends of relations.
+    if(sources.length&&!refs.has(row.key)&&allowed(row,[player.id],sources))refs.set(row.key,player.id);
+    continue;
+   }
+   old=people.get(player.id);
+   external=player;
+  }
   const involved=[...new Set([old?.id,external?.id].filter((id):id is string=>Boolean(id)))];
   if(!sources.length||!name||manual(old)||!row.id&&(!row.key||refs.has(row.key))||!allowed(row,involved,sources)){reject('person',row,'source-or-fields');continue;}
   const id=old?.id??external?.id??newId();

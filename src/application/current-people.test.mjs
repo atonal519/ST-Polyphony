@@ -73,3 +73,69 @@ test('temporary direct and bound seeds remain archived through refresh and found
   assert.deepEqual(state,original);
   assert.deepEqual(currentPeople([a,b],state).map(p=>p.id),[a.id,'bound','resident']);
 });
+
+const {sightPeople}=await import('../ui/sight-people.ts');
+const {canAct}=await import('../simulation/life-context.ts');
+const player={id:'persona:fixed',specialRole:'user',displayName:'青岚',aliases:[],description:'当班教师',
+ source:{kind:'character',id:'persona:fixed',label:'人设'}};
+const ledger={kind:'simulation',id:'construction-reference:w',label:'同轮构建'};
+const host=local(player.id,{specialRole:'user',identity:'教师',sources:[player.source,ledger]});
+const clone=local('alias',{identity:'教师',sources:[ledger]});
+test('the live seat suppresses only a retired player and a corroborated duplicate on each read, never their memories',()=>{
+ const old=local('old',{specialRole:'user',qqjPersonId:remote('x').id,identity:'旧角色',name:'以前的人设'});
+ const npc=local('actual',{identity:'渔民'});
+ const state=baseline([host,old,clone,npc]),live=[player];
+ state.events=[{id:'old-action',description:'旧事只有前任知晓',participantIds:[old.id]}];
+ state.knowledge=[{personId:'old',eventId:'old-action'}];
+ const saved=structuredClone(state);
+ const rows=currentPeople(live,state);
+ assert.deepEqual(rows.map(r=>r.id),[player.id,npc.id]);
+ assert.deepEqual(currentPeople(rows,state),rows);
+ assert.equal(canAct(rows[0]),true);
+ assert.equal(canAct(rows[1]),true);
+ const projected=projectWorldState('s',live.map(projectSourcePerson),state);
+ assert.deepEqual(sightPeople(projected).people.map(r=>r.id),[player.id,npc.id]);
+ assert.equal(projected.knowledge[0].personId,old.id);
+ assert.deepEqual(state,saved);
+ const matching=remote('user');
+ const directory=currentPeople([{...matching,specialRole:'user'}],baseline([local('bound',{qqjPersonId:matching.id,specialRole:'user'}),old]));
+ assert.deepEqual(directory.map(p=>p.id),['bound']);
+ assert.equal(canAct(directory[0]),false);
+});
+
+test('a role-free underspecified record, independent history and explicit endpoints cannot establish the player identity',()=>{
+ const names=state=>currentPeople([player],state).map(p=>p.id);
+ assert.deepEqual(names(baseline([host,{...clone,identity:''}])),[player.id,clone.id]);
+ const related=baseline([host,clone]);
+ related.foundation.relations=[{fromPersonId:clone.id,toPersonId:host.id}];
+ assert.deepEqual(names(related),[player.id,clone.id]);
+ assert.deepEqual(names({...baseline([host,clone]),events:[{participantIds:[clone.id]}]}),[player.id,clone.id]);
+});
+
+test('a duplicate local key resolves to the player across groups and edges, with either answer order or a later update',()=>{
+ const teacher={id:player.id,identity:'教师',sourceIds:[player.id]};
+ const duplicate={key:'N1',name:'青岚',identity:'教师',sourceIds:[player.id]};
+ const peer=remote('shop');
+ peer.displayName='书店老板';
+ const refs=[player.id],construction={...window,referenceSources:[player.source]};
+ function build(people,state=createEmptyState('s'),options={construction:true}){
+  return applyFoundation(input(state,[player,peer]),{people,
+   groups:[{key:'G1',name:'教研组',members:[{personId:'N1'}],sourceIds:refs}],
+   relations:[{key:'R1',fromPersonId:'N1',toPersonId:peer.id,fromRole:'来客',toRole:'店主',sourceIds:refs}]
+  },construction,options);
+ }
+ for(const rows of [[teacher,duplicate],[duplicate,teacher],[duplicate]]){
+  const output=build(rows);
+  assert.deepEqual(output.foundation.people.map(row=>[row.id,row.identity]),[[player.id,'教师']]);
+  assert.equal(output.refs.get('N1'),player.id);
+  assert.equal(output.foundation.groups[0].members[0].personId,player.id);
+  assert.equal(output.foundation.relations[0].fromPersonId,player.id);
+  const state={...baseline([]),foundation:output.foundation};
+  const extra=build([duplicate],state,{static:true});
+  assert.deepEqual(extra.foundation.people.map(p=>p.id),[player.id]);
+  assert.equal(extra.refs.get('N1'),player.id);
+ }
+ const other=build([teacher,{...duplicate,identity:'卖书的旅人'}]);
+ assert.equal(other.foundation.people.length,2);
+ assert.notEqual(other.refs.get('N1'),player.id);
+});

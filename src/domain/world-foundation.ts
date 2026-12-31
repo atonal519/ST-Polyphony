@@ -26,12 +26,60 @@ export function foundationForInput(foundation:WorldFoundation|undefined,people:A
  if(!foundation)return undefined;const live=new Map(people.map(person=>[person.id,person]));
  return {...foundation,people:foundation.people.filter(seed=>live.has(seed.id)).map(seed=>{const person=live.get(seed.id);return {...seed,...currentFoundationFields(seed,person),name:person?.displayName??person?.name??seed.name,aliases:person?.aliases??seed.aliases,...(person?.profileMaterialProvided&&!hasAcceptedSource(seed)?{identity:person.identityDescription??'',motivations:'',disposition:person.presentationSource?.personality??'',interests:'',life:''}:{})};}),groups:foundation.groups.map(({climate,signals,...group})=>group),relations:foundation.relations};
 }
+type DirectoryEntry={id:string;specialRole?:string;name?:string;displayName?:string};
+export function currentPlayer<T extends DirectoryEntry>(rows:readonly T[]){
+ const users=rows.filter(p=>p.specialRole==='user');
+ return users.length===1?users[0]:undefined;
+}
+export const samePlayerText=(a?:string,b?:string)=>!!a?.trim()&&
+ a.normalize('NFKC').trim()===b?.normalize('NFKC').trim();
+
+type PlayerHistory=Partial<Pick<import('./world-state').NpcWorldState,
+ 'foundation'|'events'|'activities'|'knowledge'|'life'>>;
+// Never transfer material between identities. Old records, participants,
+// private views and their references remain under the original saved id.
+export function inactivePlayers(live:readonly DirectoryEntry[],state:PlayerHistory){
+ const hidden=new Set<string>();
+ const player=currentPlayer(live),foundation=state.foundation;
+ const reserved=new Set(live.map(p=>p.id));
+ if(!player||!foundation)return hidden;
+ // An explicit, one-to-one live directory binding preserves the saved id.
+ // A generated persona is a different authority, even with the same name.
+ const bindings=player.id.startsWith('persona:')?[]:foundation.people.filter(row=>row.qqjPersonId===player.id&&
+  (!row.specialRole||row.specialRole==='none'||row.specialRole==='user'));
+ const bound=bindings.length===1?bindings[0]:undefined;
+ const owners=foundation.people.filter(p=>p.id===player.id||p.specialRole==='user'||p===bound);
+ const name=player.displayName??player.name;
+ for(const seed of foundation.people){
+  if(reserved.has(seed.id)||seed===bound)continue;
+  if(seed.specialRole==='user'||seed.id.startsWith('persona:')){
+   hidden.add(seed.id);
+   continue;
+  }
+  if(seed.specialRole&&seed.specialRole!=='none'||seed.qqjPersonId||seed.id.startsWith('qqj:')||
+     !samePlayerText(seed.name,name)||!seed.sources.length||seed.basisEventIds?.length||
+     seed.sources.some(s=>s.kind!=='character'&&!(s.kind==='simulation'&&s.id.startsWith(CONSTRUCTION_REFERENCE_PREFIX)))||
+     foundation.relations.some(r=>[r.fromPersonId,r.toPersonId].includes(seed.id))||
+     state.life?.offstage?.some(line=>line.personId===seed.id)||
+     state.life?.inTransit?.some(m=>m.fromPersonId===seed.id||m.toPersonId===seed.id)||
+     state.life?.intentions?.[seed.id]?.length||
+     state.events?.some(e=>e.participantIds.includes(seed.id))||state.activities?.some(a=>a.participantIds.includes(seed.id))||
+     state.knowledge?.some(k=>k.personId===seed.id||k.fromPersonId===seed.id))continue;
+  if(seed.sources.some(s=>s.kind==='character'&&s.id===player.id)||
+    owners.some(p=>samePlayerText(p.name,name)&&samePlayerText(p.identity,seed.identity)&&
+      !!p.establishedWindowId&&p.establishedWindowId===seed.establishedWindowId&&
+      p.sources.some(s=>s.kind==='simulation'&&s.id.startsWith(CONSTRUCTION_REFERENCE_PREFIX)&&seed.sources.some(other=>other.id===s.id))))hidden.add(seed.id);
+ }
+ return hidden;
+}
+
 /** External profiles stay external; the world owns only its short foundation and explicit bindings. */
-export function mergeWorldPeople(live:SourcePerson[],state:{foundation?:WorldFoundation},temporaryIds:readonly string[]=[]):SourcePerson[] {
+export function mergeWorldPeople(live:SourcePerson[],state:PlayerHistory,temporaryIds:readonly string[]=[]):SourcePerson[] {
  const temporary=new Set(temporaryIds);
+ const hidden=inactivePlayers(live,state);
  const result=new Map(live.filter(person=>!temporary.has(person.id)&&!temporary.has(person.qqjPersonId??person.id)).map(person=>[person.id,person]));
  for(const seed of state.foundation?.people??[]) {
-  if(temporary.has(seed.id)||temporary.has(seed.qqjPersonId??seed.id))continue;
+  if(hidden.has(seed.id)||temporary.has(seed.id)||temporary.has(seed.qqjPersonId??seed.id))continue;
   const previous=(seed.qqjPersonId?result.get(seed.qqjPersonId):undefined)??result.get(seed.id);
   if(seed.id.startsWith('persona:')&&!previous)continue;
   if(seed.qqjPersonId&&seed.qqjPersonId!==seed.id)result.delete(seed.qqjPersonId);

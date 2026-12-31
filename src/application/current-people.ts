@@ -36,14 +36,14 @@ export function currentPeople(live:SourcePerson[],state:NpcWorldState,temporaryI
     const provider=matches.get(row.id);
     return provider?{...row,qqjPersonId:provider}:row;
   })};
-  return mergeWorldPeople(live,{foundation},temporaryIds).map(person=>matches.has(person.id)?{...person,inferredProvider:true}:person);
+  return mergeWorldPeople(live,{...state,foundation},temporaryIds).map(person=>matches.has(person.id)?{...person,inferredProvider:true}:person);
 }
 
 // A generated avatar is cosmetic. Private plans, correspondence and the
 // other end of a knowledge transfer represent an independent life instead.
 function hasPersonalHistory(state:NpcWorldState,id:string){
   const life=state.life;
-  return state.knowledge.some(k=>k.fromPersonId===id)
+  return life?.offstage?.some(line=>line.personId===id)||state.knowledge.some(k=>k.fromPersonId===id)
     ||state.foundation?.groups.some(group=>group.taste?.personIds?.includes(id))
     ||state.foundation?.relations.some(relation=>relation.taste?.personIds?.includes(id))
     ||life?.intentions[id]?.length||life?.pending?.[id]?.length||life?.seenMedia[id]?.length

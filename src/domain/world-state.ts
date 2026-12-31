@@ -1,7 +1,7 @@
 import {recordBody} from './world';
 import {avatarTemperament,isTemperament,validPresentation,type PresentationHint,type ProfileRelation,type Temperament} from './presentation';
 import type { LifeRoutine, LifeArrangement } from '../simulation/life-rhythm';
-import {mergeWorldPeople,foundationForInput,type WorldFoundation} from './world-foundation';
+import {inactivePlayers,mergeWorldPeople,foundationForInput,type WorldFoundation} from './world-foundation';
 import {projectSourcePerson} from './source-people';
 import {publicMessageRefs,type PublicMessageRef} from './public-messages';
 import type { Activity, Knowledge, SimulationWindow, StoryTime, WorldEvent, WorldSnapshot, DevelopmentAtmosphere, DevelopmentCreativeFrame } from './world';
@@ -67,7 +67,8 @@ function savedHearingWindow(state:NpcWorldState):WorldSnapshot['lastHearingWindo
 export function projectWorldState(scopeId: string, people: WorldSnapshot['people'], state: NpcWorldState, pendingAvatars?:Map<string,Temperament>,completeDirectory=false): WorldSnapshot {
   const known=new Set(people.map(person=>person.id));
   if(!completeDirectory&&state.foundation?.people.some(person=>!known.has(person.id))){
-    const extra=mergeWorldPeople([],state).filter(person=>!known.has(person.id)).map(projectSourcePerson);
+    const hidden=inactivePlayers(people,state);
+    const extra=mergeWorldPeople([],state).filter(person=>!hidden.has(person.id)&&!known.has(person.id)).map(projectSourcePerson);
     for(const person of extra)known.add(person.id);
     people=[...people,...extra];
   }
@@ -95,6 +96,7 @@ export function projectWorldState(scopeId: string, people: WorldSnapshot['people
   for(const row of effectiveFoundation?.relations??[]){const edge={fromPersonId:row.fromPersonId,toPersonId:row.toPersonId,fromRole:row.fromRole,toRole:row.toRole,directed:row.directed};const index=profileRelations.findIndex(previous=>previous.directed===edge.directed&&(previous.fromPersonId===edge.fromPersonId&&previous.toPersonId===edge.toPersonId&&previous.fromRole===edge.fromRole&&previous.toRole===edge.toRole||!edge.directed&&previous.fromPersonId===edge.toPersonId&&previous.toPersonId===edge.fromPersonId&&previous.fromRole===edge.toRole&&previous.toRole===edge.fromRole));if(index>=0)profileRelations.splice(index,1);if(!row.endedWindowId)profileRelations.push(edge);}
   const lastHearingWindow=savedHearingWindow(state);
   const publicMessageIndex=publicMessageRefs(state.publicMessageIndex);
-  return { id: scopeId,publicTurns:state.publicTurns,processedThroughSeq:state.processedThroughSeq, storyTime: state.storyTime, people: projectedPeople, developmentOnstagePersonIds:state.developmentOnstagePersonIds, activities: state.activities, events: state.events, knowledge: state.knowledge, simulationRanges: state.simulationRanges, ...(lastHearingWindow?{lastHearingWindow}:{}), ...(publicMessageIndex.length?{publicMessageIndex}:{}), atmospheres:effectiveAtmospheres(state),profileRelations,foundation:state.foundation };
+  const offstage=state.life?.offstage;
+  return { id: scopeId,...(offstage?.length?{offstage}:{}),publicTurns:state.publicTurns,processedThroughSeq:state.processedThroughSeq, storyTime: state.storyTime, people: projectedPeople, developmentOnstagePersonIds:state.developmentOnstagePersonIds, activities: state.activities, events: state.events, knowledge: state.knowledge, simulationRanges: state.simulationRanges, ...(lastHearingWindow?{lastHearingWindow}:{}), ...(publicMessageIndex.length?{publicMessageIndex}:{}), atmospheres:effectiveAtmospheres(state),profileRelations,foundation:state.foundation };
 }
 

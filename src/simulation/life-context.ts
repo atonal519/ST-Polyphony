@@ -21,6 +21,9 @@ export interface Intention {text:string; at?:string; until?:string; passing?:boo
 export interface Impression {personId:string; basisEventId:string; effect:string; approach?:'主动'|'照常'|'避开'}
 interface ContactHistory {meetings:number;sent:number;received:number}
 export interface LifeState {
+  offstage?:import('../domain/world').OffstageLine[];
+  /** The last solo slot used privately, including a wait without a turn. */
+  offstageAttempt?:Record<string,number>;
   lastConsidered:Record<string,number>;
   opportunityMinutes?:Record<string,number>;
   ordinaryCarry?:number;
@@ -169,12 +172,21 @@ export function lifeInterval(input:Round,job?:Job){
 }
 
 // Floor numbers here use the same sequence as throughSeq. Never treat a QQJ AI ordinal as a chat index.
+export function uniqueReader(people:SourcePerson[],id:string){
+  const owners=people.filter(p=>p.id===id);
+  const actor=owners[0];
+  if(!actor||owners.length!==1||actor.inferredProvider)return false;
+  const binding=actor.qqjPersonId??id;
+  return !people.some(p=>p.id!==id&&(p.qqjPersonId??p.id)===binding);
+}
+
 function personalEvidence(input:Round,id:string,selfDirected:boolean){
   const fresh=new Set(input.story.turns.filter(t=>!t.isUser&&!t.continuation&&t.calibrationEligible!==false&&
     t.seq>(input.state.processedThroughSeq??0)).map(t=>t.seq));
   const current=new Map<number,string[]>(),past=new Map<number,string[]>(),clocks=new Map<number,string>();
+  if(!uniqueReader(input.people,id))return {current:[],history:[]};
   for(const batch of input.prepared.materials)for(const m of batch.materials){
-    if(m.personId!==id)continue;
+    if(m.personId!==id||batch.materials.filter(row=>row.personId===id).length!==1)continue;
     for(const line of [...m.stateText.split('\n').filter(s=>!s.includes('作者塑造参考')),...m.memoryText.split('\n')]){
       const text=line.trim();
       if(!text)continue;
