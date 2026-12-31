@@ -1704,3 +1704,47 @@ test('one owner may use their ordinary state and profile; a repeated or inferred
  actor.inferredProvider=true;
  assert.deepEqual(solo().personal,{current:[],history:[]});
 });
+
+test('a single personal floor with a unique object binds only that new activity and its own plan; a new memory id can correct the owner',async()=>{
+ const {reconcileMatters}=await import('../domain/stopped-activities.ts');
+ const f=fixture('a'),person=f.people[0],stable='qqj:'+JSON.stringify(['q','one']);
+ person.qqjPersonId=stable;
+ const row=f.prepared.materials[0].materials[0];
+ row.memoryText='本人行动（AI #3；记忆 ref-a）：打算「收拾文学社评分表」；结果：尚未交表';
+ row.refs=[{memoryId:'ref-a',floorIds:['F1']}];
+ const origin={scopeId:'q',eventId:'event-a',matterId:'matter-a',sourceFloorId:'F1',sourceFloorMemoryId:'ref-a',personId:stable};
+ const entry={...origin,description:'不能给本人的事件附注',title:'其他人的安排',object:'文学社评分表'};
+ f.matterEvidence=[entry];
+ const out=await runLifeTurn(f,options(async({input})=>{
+  assert.doesNotMatch(JSON.stringify(input),/不能给本人的事件附注|其他人的安排|event-a|sourceFloor/);
+  if(input.people[0].id!=='a')return {quietReason:'暂歇'};
+  assert.match(JSON.stringify(input),/文学社评分表/);
+  return {activities:[{key:'grade',description:'整理抽屉，等回电',participantIds:['a'],status:'active'},
+    {key:'run',description:'去体育馆准备运动会',participantIds:['a'],status:'active'}],
+   events:[{key:'grade-step',description:'将文学社评分表装进信封',activityId:'grade',participantIds:['a']}],
+   plans:[{text:'晚上送去',activityId:'grade'},{text:'跑三公里',activityId:'run'}]};
+ }));
+ const state=JSON.parse(JSON.stringify(out.state));
+ assert.equal(state.matterLinks?.length,1);
+ assert.deepEqual(state.matterLinks[0].origin,origin);
+ assert.equal(state.life.intentions.a[0].activityId,state.matterLinks[0].activityIds[0]);
+ for(const patch of [{scopeId:'other'},{sourceFloorId:'F2'},{eventId:'event-b'},{matterId:'matter-b'}]){
+  const changed={...entry,sourceFloorMemoryId:'new',personId:'qqj:other',...patch};
+  assert.equal(reconcileMatters(state,[changed]),state);
+ }
+ assert.equal(reconcileMatters(state,[]),state);
+ const fixed=reconcileMatters(state,[{...entry,sourceFloorMemoryId:'new',personId:'qqj:other'}]);
+ assert.equal(fixed.activities.length,2);
+ assert.equal(fixed.stopped.activities.length,1);
+ assert.deepEqual(fixed.life.intentions.a.map(p=>p.text),['跑三公里']);
+ assert.equal(fixed.events.some(e=>e.description.includes('文学社')),false);
+ assert.equal(fixed.activities.some(a=>a.description.includes('运动会')),true);
+ assert.deepEqual(fixed.stopped.events.at(-1).participantIds,['a']);
+ row.memoryText=row.memoryText.replace('ref-a','ref-b')+'\n本人行动（AI #3；记忆 ref-b）：打算「今天画幅画」';
+ row.refs[0].memoryId='ref-b';
+ const wire=JSON.stringify(personalView({...f,state:fixed},{actors:[person]}));
+ assert.doesNotMatch(wire,/文学社|晚上送去/);
+ assert.match(wire,/今天画幅画/);
+ row.refs[0].floorIds=['F2'];
+ assert.match(JSON.stringify(personalView({...f,state:fixed},{actors:[person]})),/文学社/);
+});

@@ -8,6 +8,8 @@ import type { Activity, Knowledge, SimulationWindow, StoryTime, WorldEvent, Worl
 
 export interface NpcWorldState {
   schemaVersion: 1;
+  matterLinks?:import("./stopped-activities").MatterLink[];
+  stopped?:import("./stopped-activities").StoppedHistory;
   scopeId: string;
   storyTime: StoryTime | null;
   processedThroughSeq: number | null;
@@ -66,8 +68,8 @@ function savedHearingWindow(state:NpcWorldState):WorldSnapshot['lastHearingWindo
 
 export function projectWorldState(scopeId: string, people: WorldSnapshot['people'], state: NpcWorldState, pendingAvatars?:Map<string,Temperament>,completeDirectory=false): WorldSnapshot {
   const known=new Set(people.map(person=>person.id));
+  const hidden=inactivePlayers(people,state);
   if(!completeDirectory&&state.foundation?.people.some(person=>!known.has(person.id))){
-    const hidden=inactivePlayers(people,state);
     const extra=mergeWorldPeople([],state).filter(person=>!hidden.has(person.id)&&!known.has(person.id)).map(projectSourcePerson);
     for(const person of extra)known.add(person.id);
     people=[...people,...extra];
@@ -97,6 +99,6 @@ export function projectWorldState(scopeId: string, people: WorldSnapshot['people
   const lastHearingWindow=savedHearingWindow(state);
   const publicMessageIndex=publicMessageRefs(state.publicMessageIndex);
   const offstage=state.life?.offstage;
-  return { id: scopeId,...(offstage?.length?{offstage}:{}),publicTurns:state.publicTurns,processedThroughSeq:state.processedThroughSeq, storyTime: state.storyTime, people: projectedPeople, developmentOnstagePersonIds:state.developmentOnstagePersonIds, activities: state.activities, events: state.events, knowledge: state.knowledge, simulationRanges: state.simulationRanges, ...(lastHearingWindow?{lastHearingWindow}:{}), ...(publicMessageIndex.length?{publicMessageIndex}:{}), atmospheres:effectiveAtmospheres(state),profileRelations,foundation:state.foundation };
+  return { id: scopeId,...(state.stopped?{stoppedActivities:state.stopped.activities,stoppedEvents:state.stopped.events}:{}),...(offstage?.length?{offstage}:{}),publicTurns:state.publicTurns,processedThroughSeq:state.processedThroughSeq, storyTime: state.storyTime, people: projectedPeople, developmentOnstagePersonIds:state.developmentOnstagePersonIds, activities: hidden.size?state.activities.filter(a=>!a.participantIds.some(id=>hidden.has(id))):state.activities, events: state.events, knowledge: state.knowledge, simulationRanges: state.simulationRanges, ...(lastHearingWindow?{lastHearingWindow}:{}), ...(publicMessageIndex.length?{publicMessageIndex}:{}), atmospheres:effectiveAtmospheres(state),profileRelations,foundation:state.foundation };
 }
 

@@ -1,3 +1,4 @@
+import {planStamp} from '../domain/stopped-activities';
 import {groupFeeling} from '../domain/circle-climate';
 import {combineEmotions,emotionGuidance} from '../domain/emotion';
 import {isDraftLetter,unsent} from './life-evidence';
@@ -17,7 +18,7 @@ import {list} from './trajectory';
 import {readPublicCue,normalizedMention,uniqueStoryNames,mentionsName} from './story-evidence';
 import type {SceneReview} from './scene-review';
 
-export interface Intention {text:string; at?:string; until?:string; passing?:boolean; place?:string; toPersonId?:string; invitationId?:string; review?:'considered'|'pending'}
+export interface Intention {text:string;activityId?:string; at?:string; until?:string; passing?:boolean; place?:string; toPersonId?:string; invitationId?:string; review?:'considered'|'pending'}
 export interface Impression {personId:string; basisEventId:string; effect:string; approach?:'主动'|'照常'|'避开'}
 interface ContactHistory {meetings:number;sent:number;received:number}
 export interface LifeState {
@@ -44,7 +45,7 @@ export interface Letter {
   route:'mail'|'drop';remaining:number;as:'direct'|'report';dispatchEventId?:string;
 }
 export interface Job {actors:SourcePerson[]; bilateral?:boolean; groupId?:string; proposal?:{groupId:string;topic:string}; routine?:boolean; inferred?:boolean; outcome?:string; selfDirected?:boolean; interval?:{from:string;until:string}; shared?:Activity; encounter?:string; invitationId?:string; plans?:Map<string,Intention>}
-export type Round=DevelopmentInput & {temporaryIds?:string[];prepared:DevelopmentPreparation; scene:SceneReview; scheduled:Set<string>};
+export type Round=DevelopmentInput & {matterEvidence?:import("../domain/stopped-activities").MatterEvidence[];temporaryIds?:string[];prepared:DevelopmentPreparation; scene:SceneReview; scheduled:Set<string>};
 export const same=(a:string[],b:string[])=>a.length===b.length&&a.every(id=>b.includes(id))&&b.every(id=>a.includes(id));
 
 // Preserve the person's history. Only an explicit personal status stops new actions.
@@ -185,11 +186,18 @@ function personalEvidence(input:Round,id:string,selfDirected:boolean){
     t.seq>(input.state.processedThroughSeq??0)).map(t=>t.seq));
   const current=new Map<number,string[]>(),past=new Map<number,string[]>(),clocks=new Map<number,string>();
   if(!uniqueReader(input.people,id))return {current:[],history:[]};
+  const binding=input.people.find(p=>p.id===id)?.qqjPersonId??id;
+  const stopped=input.state.stopped;
+  const invalid=stopped?input.state.matterLinks?.filter(link=>link.origin.personId===binding&&link.origin.scopeId===input.state.scopeId&&
+   (link.activityIds.some(a=>stopped.activities.some(row=>row.id===a))||link.eventIds.some(e=>stopped.events.some(row=>row.id===e)))):undefined;
   for(const batch of input.prepared.materials)for(const m of batch.materials){
     if(m.personId!==id||batch.materials.filter(row=>row.personId===id).length!==1)continue;
     for(const line of [...m.stateText.split('\n').filter(s=>!s.includes('作者塑造参考')),...m.memoryText.split('\n')]){
       const text=line.trim();
       if(!text)continue;
+      const key=invalid?.length&&planStamp(text);
+      if(key&&invalid?.some(link=>link.intentFingerprints?.includes(key)&&m.refs.some(ref=>
+       ref.floorIds.length===1&&ref.floorIds[0]===link.origin.sourceFloorId&&text.includes('；记忆 '+ref.memoryId+'）：'))))continue;
       const seq=m[materialOrigins]?.get(text)??0;
       const bucket=fresh.has(seq)?current:past;
       // A free moment prompted only by interests does not need an old scene to continue.

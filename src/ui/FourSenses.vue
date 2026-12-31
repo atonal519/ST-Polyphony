@@ -9,7 +9,7 @@ import PeopleDrawer from './PeopleDrawer.vue';import OrganIcon from './OrganIcon
 import type {ControllerState,PublicMessageRepository} from '../application/contracts';
 import SmileAvatar from './SmileAvatar.vue';import LocalPersonGraph from './LocalPersonGraph.vue';
 import HearingPage from './HearingPage.vue';import TastePage from './TastePage.vue';import SmellPage from './SmellPage.vue';import ModuleHealth from './ModuleHealth.vue';
-const props=defineProps<{state:ControllerState;page:string;visible?:boolean;stage?:HTMLElement;panel?:HTMLElement;publicMessages?:Pick<PublicMessageRepository,'read'>;development?:DevelopmentView;smell?:SmellGeneration;enabled?:boolean;editCircle?:(edit:TasteCircleEdit)=>Promise<void>}>();const emit=defineEmits<{navigate:[page:string];affairsActionTarget:[target:HTMLElement|null];smellOpen:[value:boolean]}>();
+const props=defineProps<{state:ControllerState;page:string;visible?:boolean;stage?:HTMLElement;panel?:HTMLElement;publicMessages?:Pick<PublicMessageRepository,'read'>;development?:DevelopmentView;smell?:SmellGeneration;enabled?:boolean;stopActivity?:(scopeId:string,id:string)=>Promise<void>;editCircle?:(edit:TasteCircleEdit)=>Promise<void>}>();const emit=defineEmits<{navigate:[page:string];affairsActionTarget:[target:HTMLElement|null];smellOpen:[value:boolean]}>();
 const root=ref<HTMLElement>(),graph=ref<HTMLElement>(),selected=ref('');
 const hearing=ref<InstanceType<typeof HearingPage>>(),taste=ref<InstanceType<typeof TastePage>>();
 const smellPage=ref<InstanceType<typeof SmellPage>>();
@@ -36,7 +36,7 @@ async function jump(page:string,id:string){emit('navigate',page);await nextTick(
     <hr class="bmx-sight-divider"/><div ref="graph"><LocalPersonGraph :world="sight" :person="person" :activities="tasks" :atmospheres="personMoods" @person="id=>focusPerson(id,true)" @activity="id=>jump('hearing',id)" @atmosphere="id=>jump('taste',id)"/></div>
    </template>
   </section>
-  <HearingPage ref="hearing" v-show="page==='hearing'" :state="state" :development="development" :stage="stage" :active="page==='hearing'&&visible!==false" @person="id=>focusPerson(id)"/>
+  <HearingPage :stop-activity="stopActivity" ref="hearing" v-show="page==='hearing'" :state="state" :development="development" :stage="stage" :active="page==='hearing'&&visible!==false" @person="id=>focusPerson(id)"/>
   <SmellPage ref="smellPage" v-show="page==='smell'" :state="state" :development="development" :active="page==='smell'&&visible!==false" :panel="panel" :reader="publicMessages" :generation="smell" :enabled="enabled" @open="emit('smellOpen',$event)"/>
   <TastePage ref="taste" :circles="moods" v-show="page==='taste'" :state="state" :development="development" :stage="stage" :active="page==='taste'&&visible!==false" :edit-circle="editCircle" @person="id=>focusPerson(id)"/>
   <Teleport v-if="stage" :to="stage"><PeopleDrawer :people="people" :selected="person?.id??''" :active="page==='sight'&&visible!==false" :stage="stage" @select="id=>focusPerson(id)"/></Teleport>

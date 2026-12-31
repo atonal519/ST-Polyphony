@@ -26,7 +26,7 @@ export function foundationForInput(foundation:WorldFoundation|undefined,people:A
  if(!foundation)return undefined;const live=new Map(people.map(person=>[person.id,person]));
  return {...foundation,people:foundation.people.filter(seed=>live.has(seed.id)).map(seed=>{const person=live.get(seed.id);return {...seed,...currentFoundationFields(seed,person),name:person?.displayName??person?.name??seed.name,aliases:person?.aliases??seed.aliases,...(person?.profileMaterialProvided&&!hasAcceptedSource(seed)?{identity:person.identityDescription??'',motivations:'',disposition:person.presentationSource?.personality??'',interests:'',life:''}:{})};}),groups:foundation.groups.map(({climate,signals,...group})=>group),relations:foundation.relations};
 }
-type DirectoryEntry={id:string;specialRole?:string;name?:string;displayName?:string};
+type DirectoryEntry={id:string;specialRole?:string;name?:string;displayName?:string;description?:string};
 export function currentPlayer<T extends DirectoryEntry>(rows:readonly T[]){
  const users=rows.filter(p=>p.specialRole==='user');
  return users.length===1?users[0]:undefined;
@@ -59,8 +59,19 @@ export function inactivePlayers(live:readonly DirectoryEntry[],state:PlayerHisto
   if(seed.specialRole&&seed.specialRole!=='none'||seed.qqjPersonId||seed.id.startsWith('qqj:')||
      !samePlayerText(seed.name,name)||!seed.sources.length||seed.basisEventIds?.length||
      seed.sources.some(s=>s.kind!=='character'&&!(s.kind==='simulation'&&s.id.startsWith(CONSTRUCTION_REFERENCE_PREFIX)))||
-     foundation.relations.some(r=>[r.fromPersonId,r.toPersonId].includes(seed.id))||
-     state.life?.offstage?.some(line=>line.personId===seed.id)||
+     foundation.relations.some(r=>[r.fromPersonId,r.toPersonId].includes(seed.id)))continue;
+  // A private event does not give a second life to a copy generated entirely
+  // from the active persona. An independent relation or origin still wins.
+  const onlyPersona=seed.sources.every(s=>s.kind==='character'&&s.id===player.id);
+  const matchingProfile=owners.some(p=>p.id===player.id&&samePlayerText(p.name,name)&&samePlayerText(p.identity,seed.identity)&&
+    (onlyPersona||!!p.establishedWindowId&&p.establishedWindowId===seed.establishedWindowId&&
+    seed.sources.some(s=>s.id===player.id)&&seed.sources.every(s=>s.kind==='character'&&(s.id===player.id||s.id==='character:current'))&&
+    p.sources.length===seed.sources.length&&p.sources.every(s=>seed.sources.some(other=>s.id===other.id&&s.kind===other.kind))));
+  if(player.id.startsWith('persona:')&&(matchingProfile||onlyPersona&&samePlayerText(seed.identity,player.description))){
+   hidden.add(seed.id);
+   continue;
+  }
+  if(state.life?.offstage?.some(line=>line.personId===seed.id)||
      state.life?.inTransit?.some(m=>m.fromPersonId===seed.id||m.toPersonId===seed.id)||
      state.life?.intentions?.[seed.id]?.length||
      state.events?.some(e=>e.participantIds.includes(seed.id))||state.activities?.some(a=>a.participantIds.includes(seed.id))||

@@ -1,3 +1,4 @@
+import {reconcileMatters} from '../domain/stopped-activities';
 import {readStoryStart} from '../host/story-clock';
 import {savedStoryClock} from '../simulation/trajectory';
 import {readonly,shallowRef,type ShallowRef} from 'vue';
@@ -94,6 +95,11 @@ export function createDevelopmentController(input:{deps:ControllerDependencies;s
   }
   async function runBatch(signal:AbortSignal):Promise<boolean> {
     if(!batch)return false;const current=batch;
+    if(current.state.matterLinks?.length&&reconcileMatters(current.state,input.deps.qqj.matterEvidence?.(current.state.scopeId)??[])!==current.state){
+      batch=null;
+      await input.refresh();
+      throw Error('千事当事人已变更，请重新流转。');
+    }
     if(current.module==='construction') {
       const diagnostic=moduleTrace(current,'construction');activeDiagnostic=diagnostic;
       view.value={...view.value,message:'正在整理人物与稳定社交基础。'};
@@ -127,7 +133,7 @@ export function createDevelopmentController(input:{deps:ControllerDependencies;s
     view.value={...view.value,status:'running',message:'正在更新人物事务与经历。'};
     if(!current.scene)throw Error('尚未核对正文范围。');
     const scheduled=new Set(current.scene.duePersonIds);
-    const result=await runLifeTurn({...current,scene:current.scene,scheduled,diagnostic},{
+    const result=await runLifeTurn({...current,scene:current.scene,scheduled,diagnostic,matterEvidence:input.deps.qqj.matterEvidence?.(current.state.scopeId)},{
       model:requester(diagnostic),signal,materials:input.deps.materials,repo:input.deps.publicMessages,progress:current.progress,
       onPlan(remaining){plannedCalls=view.value.modelCalls+remaining;counts(remaining);}
     });
@@ -211,6 +217,11 @@ export function createDevelopmentController(input:{deps:ControllerDependencies;s
   async function reload(){if(input.state.value.busy)return;await input.refresh();if(candidate&&candidate.revision===input.snapshot().revision){view.value={...view.value,canSave:true,needsReload:false,error:candidate.module==='olfaction'?'原版本未变化，可重存背景后继续人物推演。':'原版本未变化，可重新保存已保留结果。'};}else{candidate=null;batch=null;view.value={...view.value,status:'idle',needsReload:false,canSave:false,error:'',message:view.value.started?'已重新读取，可点百相流转更新。':'已重新读取，可开始百相流转。'};}inspect();}
   function rebaseCircleEdit(state:NpcWorldState,revision:number,previous:number|null) {
     if(!batch||candidate||batch.state.scopeId!==state.scopeId||batch.revision!==previous)return;
+    // A reply cached before withdrawal can cite a task that no longer exists.
+    if(state.stopped?.events.length!==batch.state.stopped?.events.length||state.stopped?.activities.length!==batch.state.stopped?.activities.length){
+      batch=null;
+      return;
+    }
     batch.state=state;batch.revision=revision;
     batch.prepared=rebaseDevelopmentPreparation(batch,batch.prepared);
   }

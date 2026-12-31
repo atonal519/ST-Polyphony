@@ -171,3 +171,33 @@ test('the production story reader sends one cleaned body to both material reads 
   assert.equal(saves, 1);
   assert.equal(app.state.value.processedThroughSeq, 2);
 });
+
+
+test('one active task can be stopped on this revision only; a failed save leaves the live view untouched',async()=>{
+ let disk={...createEmptyState('chat'),activities:['first','second','closed'].map(id=>({id,status:id==='closed'?'completed':'active',participantIds:['p1'],description:id,sources:[]}))};
+ let version=4,attempts=0,fail=true,scope='chat';
+ const app=createPeopleWorld({
+  directory:{readPeople:()=>({status:'ready',message:'',scopeId:'chat',people:[person]})},
+  qqj:{check(id){if(scope!==id)throw Error('聊天不同')}},
+  repository:{async load(){return {state:structuredClone(disk),revision:version}},async save(id,value,expected){
+   attempts++;assert.equal(id,'chat');assert.equal(expected,version);
+   if(fail)throw Error('写入失败');
+   disk=structuredClone(value);return {state:disk,revision:++version};
+  }}
+ });
+ await app.refresh();
+ await assert.rejects(()=>app.stopActivity('chat','closed'),/事务已变化/);
+ await assert.rejects(()=>app.stopActivity('chat','first'),/写入失败/);
+ assert.equal(app.state.value.world.activities.length,3);
+ assert.equal(app.state.value.busy,false);
+ scope='other';
+ await assert.rejects(()=>app.stopActivity('chat','first'),/聊天不同/);
+ scope='chat';fail=false;
+ await app.stopActivity('chat','first');
+ await app.refresh();
+ assert.equal(attempts,2);
+ assert.deepEqual(disk.activities.map(a=>a.id),['second','closed']);
+ assert.equal(disk.stopped.activities[0].status,'active');
+ assert.equal(app.state.value.world.stoppedActivities[0].description,'first');
+ await assert.rejects(()=>app.stopActivity('chat','first'),/事务已变化/);
+});

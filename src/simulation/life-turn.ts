@@ -1,3 +1,4 @@
+import {bindMatterSteps} from './matter-basis';
 import type {PublicMessageRepository,ModelRequester,QuestionMaterialReader} from '../application/contracts';
 import type {WorldEvent} from '../domain/world';
 import {publicMessageText,type PublicMessageRecord,type PublicMessageRef} from '../domain/public-messages';
@@ -36,7 +37,7 @@ proposal 是本人可考虑的圈内日常话题。没人约好、不能凭空�
 contacts.history 只统计本人共同交往过的轮次 meetings、发出 sent 和收到 received 的消息数。次数不代表信任或对方已读。留意 direct 中相处方式的变化。帮过一次、失过一次约，都可以让本人想靠近、疏远或再观察，也可以毫无影响。不要为改变关系标签硬写进展。
 impressions 是本人从具体交往中得到的看法，只影响自己的选择。仅在已有交往改变今后做法时更新 impressions:[{personId,basisEventId,effect,approach:"主动|照常|避开"}]。优先照抄该联系人提供的 basisEventId，依据限双方共同亲历的 direct.id 或此人给你的 reports.id。effect 写一句因此打算如何对待对方，不推断对方内心。
 personal.current 是这段时间内千千结记录的本人资料，personal.history 仅供回忆。sourceSeq 与 throughSeq 使用同一楼序，行内 AI 编号另计。direct 是此前经历，until 是当轮处理到的时间。旧任务和计划先与本人较新的资料核对，地点、任务或时间冲突时优先较新的亲历，暂停原行动或写本人重新核实，不能从旧现场续演。不能把旧见闻里的同伴、对话、姿势和所在地点搬到现在。selfDirected 表示仅由个人兴趣或动机产生的机会。没有当下依据时，只在 description 写本人独立能做的一步，不点其他人的名字。联系对象另写入 plans.toPersonId 或 deliveries，联系人清单不表示同处一地。
-单人只可用本人的 personal、direct、reports、sent、plans 与 activities。先检查标有 new 的新来信或亲历，和手头的事务、意向对照。办完的事务以原 id 标 completed，别继续等已发生的事。sent 是自己已经说过的话，不证明对方有任何反应。别人请你办事时可答应、婉拒、改期或暂不回应。如果决定回复，必须用本次新事件 key 同时给 deliveries，只有写进 deliveries 的原话才会传出去。如果只是替别人带口信，你可以选择转述、保留、说得不完整或婉拒。转述仍引用收到的 reports.id，不补进自己没听到的事实。决定赴约时请在 plans 写明日期时间 at、原话中的地点 place、对方 toPersonId 和该条 reports 的 id 作为 invitationId。review 表示约定已过或未能确认碰面，请自行决定后续，不把它当成已经见过。reports 是实际听到的版本，不得补齐来源原文。mood 只影响态度，不授予事实。chance 是可选机会。任何传闻都保留原有的不确定性。只在有实际变化时更新关系。
+单人只可用本人的 personal、direct、reports、sent、plans 与 activities。先检查标有 new 的新来信或亲历，和手头的事务、意向对照。办完的事务以原 id 标 completed，别继续等已发生的事。sent 是自己已经说过的话，不证明对方有任何反应。别人请你办事时可答应、婉拒、改期或暂不回应。如果决定回复，必须用本次新事件 key 同时给 deliveries，只有写进 deliveries 的原话才会传出去。如果只是替别人带口信，你可以选择转述、保留、说得不完整或婉拒。转述仍引用收到的 reports.id，不补进自己没听到的事实。若下一步专属一件个人事务，可在该条 plans 中填 activityId，引用给出的事务 id 或本答该事务 key。决定赴约时请在 plans 写明日期时间 at、原话中的地点 place、对方 toPersonId 和该条 reports 的 id 作为 invitationId。review 表示约定已过或未能确认碰面，请自行决定后续，不把它当成已经见过。reports 是实际听到的版本，不得补齐来源原文。mood 只影响态度，不授予事实。chance 是可选机会。任何传闻都保留原有的不确定性。只在有实际变化时更新关系。
 最终答复只返回一个标准 JSON 对象，旧条目用输入给出的 id，新条目用本答唯一的 key，不能与已给 id 同名。更新旧事务只写 id，不再用 key。events.activityId 只填已给的旧事务 id、本答新事务的 key 或 null。所有行动 participantIds 严格等于 people 中的 id。assertedPersonIds 列出这条描述中被你安排了行动或在场的所有人，不能漏掉被动一方，超出 people 范围时放弃这条。每项 description 尽量在100字以内，直接写生活细节。
 {"activities":[{"key":"a","description":"当前事务","status":"planned|waiting|active|completed","participantIds":[]}],"events":[{"key":"e","activityId":null,"description":"实际发生的事","participantIds":[],"publicCue":"共同场合中旁人也能看到的原文短句"}],"plans":[{"text":"下一步或等待条件","at":"与正文相同历法的明确日期时间，可省略","place":"可选具体地点","until":"预计离开时间，可选","passing":false,"toPersonId":"可选联系人"}],"deliveries":[{"toPersonId":"联系人","eventId":"本人direct、reports的id或本答新事件的key","claim":"只给收件人看的话","route":"direct或mail或drop","minutes":30}],"relations":[{"fromPersonId":"","toPersonId":"","fromRole":"","toRole":"","basisEventIds":["e"]}],"readMedium":"","readTopic":"","quietReason":""}
 只有确有稳定作息依据时才写 activeHours，使用 24 小时制的起止小时数对数组。不要按身份猜测作息。opportunity 是按本人处境提出的一次可选行动。联系人有 taskOnly 时，只能就对应事务联络，发信事件的 activityId 必须是该事务的 id，不代表相识或对方必然在场。考虑性格、联络条件、近期是否已经说过和自己圈里的气氛。有人可问、有话值得说、事情卡住时，优先做一次具体的请求、约见、提醒、问候或分享，而非重复等待。若事情需要当面协作或交接，提出有明确日期、时刻和具体地点的邀约并保留自己的对应计划，等对方真的收到后再由对方决定。不要把同圈当成同地。可以改选 contacts 中更合适的人，或不发。对方未必有空，不能假定同处。没人可联络也能主动安排出门。
@@ -108,6 +109,8 @@ export async function runLifeTurn(input:Round,options:{
   const signals=new Map<string,CircleChange>();
   const bindings=new Set<string>();
   const acceptedEventIds=new Map<string,string>();
+  const acceptedActivityIds=new Map<string,string>();
+  const planOwners=new Map<Intention,{owner:string;ref:string}>();
   const jobKey=(job:Job)=>JSON.stringify(job.actors.map(p=>p.id));
   const views=jobs.map(job=>personalView(ready,job));
   // Take one already scheduled, low-contact slot. Leave the first ordinary
@@ -146,10 +149,11 @@ export async function runLifeTurn(input:Round,options:{
         signal?.throwIfAborted();
         const person=job.actors.length===1?job.actors[0]:undefined;
         const media=person?[...new Set(refs.filter(ref=>hasUnread(ref,life.seenMedia[person.id])).map(ref=>ref.medium))]:[];
-        const {people,activities,direct,mood,circles,encounter,chance,twist,sharedMessages,from,until,elapsedMinutes,throughSeq,initial}=views[i]!;
+        const {people,activities,direct,mood,circles,encounter,chance,twist,sharedMessages,from,until,elapsedMinutes,throughSeq,initial,plans}=views[i]!;
+        const shown=plans.map(({activityId,...plan})=>activityId&&activities.some(a=>a.id===activityId)?{...plan,activityId}:plan);
         const offer=views[i]!.opportunity;
         const opportunity=offer?.toPersonId?{toPersonId:offer.toPersonId,reason:offer.reason,...('circle' in offer?{circle:offer.circle}:{})}:undefined;
-        const requestInput=person?{...views[i],opportunity,media}:{people,activities,direct,mood,...(circles?{circles}:{}),encounter,chance,twist,sharedMessages,...(job.invitationId&&sharedMessages?.length?{confirmedVisit:true}:{}),
+        const requestInput=person?{...views[i],plans:shown,opportunity,media}:{people,activities,direct,mood,...(circles?{circles}:{}),encounter,chance,twist,sharedMessages,...(job.invitationId&&sharedMessages?.length?{confirmedVisit:true}:{}),
           from,until,elapsedMinutes,throughSeq,initial,jointParticipantIds:people.map(p=>p.id)};
         if(i===privateSlot?.i){
           const {rest}=views[i]!;
@@ -320,6 +324,11 @@ export async function runLifeTurn(input:Round,options:{
     if(Array.isArray(answer.plans)){
       const plans=list(answer.plans).filter(p=>clean(p.text)&&(!outside(p.text)||contacts.has(p.toPersonId))).map(p=>{
         const plan:Intention={text:clean(p.text)};
+        const activity=clean(p.activityId);
+        if(known.has(activity)||keys.has(activity)){
+          const ref=known.has(activity)?activity:local(activity);
+          planOwners.set(plan,{owner:solo,ref});
+        }
         if(clean(p.at))plan.at=scheduleClock(p.at)??clean(p.at);
         if(clean(p.place))plan.place=clean(p.place);
         const until=scheduleClock(p.until);
@@ -408,7 +417,15 @@ export async function runLifeTurn(input:Round,options:{
     knowledge:knowledge.filter(k=>keep(k.eventId)),routines,arrangements:scene.arrangements,
     foundation:{relations,people:traits},calibration:scene.calibration,quietReason:'已核对本段人物处境，无额外进展。',
     ...(scene.currentClock?{windowEnd:{text:scene.currentClock,sourceSeqs:[story.throughSeq],elapsed:end!==null&&start!==null&&end>start}}:{})
-  },{memory:state,sources:new Map(),referenceStages:scene.stages,readings,acceptedEventIds});
+  },{memory:state,sources:new Map(),referenceStages:scene.stages,readings,acceptedEventIds,acceptedActivityIds});
+  for(const [id,plans] of Object.entries(life.intentions)){
+    life.intentions[id]=plans.map(plan=>{
+      const item=planOwners.get(plan);
+      if(!item||item.owner!==id)return plan;
+      const ref=acceptedActivityIds.get(item.ref)??item.ref;
+      return result.state.activities.some(a=>a.id===ref&&same(a.participantIds,[id]))?{...plan,activityId:ref}:plan;
+    });
+  }
   const transit=mail.finish(result.state,acceptedEventIds);
   if(transit.length)life.inTransit=transit;
   // Only the committed simulation window can advance a rendezvous or notify its witnesses.
@@ -483,5 +500,14 @@ export async function runLifeTurn(input:Round,options:{
     }
   }
   result.state.life=life;
+  if(input.matterEvidence?.length){
+    const read=new Map<string,string[]>();
+    jobs.forEach((job,i)=>{
+      const own=views[i]!.personal;
+      if(job.actors.length===1&&own&&i!==privateSlot?.i)
+        read.set(job.actors[0]!.id,[...own.current,...own.history].flatMap(row=>row.lines));
+    });
+    bindMatterSteps(ready,result.state,read);
+  }
   return result;
 }

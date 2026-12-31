@@ -3,6 +3,7 @@ import {isEffectiveEvent} from '../domain/world-facts';
 import {factEvidenceKind} from '../simulation/fact-sources';
 
 interface HearingRow {
+  stopped?:true;
   id:string;
   activity:Activity|null;
   people:Person[];
@@ -108,6 +109,10 @@ export function hearingSections(world:WorldSnapshot):HearingSection[]{
     if(row.current)current.push(row);
     else if(row.activity.status==='completed')echoes.push(row);
     else pending.push(row);
+  }
+  if(world.stoppedActivities?.length){
+    const archived={...world,activities:world.stoppedActivities,events:world.stoppedEvents??[],developmentOnstagePersonIds:[]};
+    for(const row of hearingActivities(archived,windows))echoes.push({...row,stopped:true,current:false});
   }
   const recentFirst=(a:HearingRow,b:HearingRow)=>(b.floor??-1)-(a.floor??-1);
   const sections:HearingSection[]=[{id:'current',label:'',rows:current}];

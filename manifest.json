@@ -1,9 +1,9 @@
 {
   "generate_interceptor": "polyphony_hearing_interceptor",
   "display_name": "百面相",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "author": "atonal519",
   "description": "场外人物的日常、圈层风向与世界里的公开消息。",
-  "update_notice": "docs/updates-0.3.0.md",
-  "js": "dist/index.js?ver=0.3.0&rev=5a45eaf65434"
+  "update_notice": "docs/updates-0.3.1.md",
+  "js": "dist/index.js?ver=0.3.1&rev=495856c0b6bb"
 }

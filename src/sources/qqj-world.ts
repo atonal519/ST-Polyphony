@@ -1,3 +1,4 @@
+import type {MatterEvidence} from '../domain/stopped-activities';
 import type {PeopleDirectoryReader, WorldSettingsReader, WorldSettings} from '../application/contracts';
 import {getHostContext, type HostContext} from '../host/host-context';
 import {canonicalBook, excludedWorldBooks} from '../host/general-settings';
@@ -62,6 +63,27 @@ export function createQQJWorld({getGlobals=()=>globalThis as Globals,getContext=
     }
     return {characterDescription:clean(card?.description??card?.data?.description),books:[...catalog.values()],partial:false};
   }};
+  // This read is independent of deadlines. Absence never proves reassignment.
+  function matterEvidence(id:string):MatterEvidence[] {
+    try {
+      if(scope()!==id)return [];
+      const bridge=getGlobals().qqj_qianshi_backend_v1;
+      if(bridge?.kind!=='qqj-qianshi-backend-bridge'||bridge.schemaVersion!==1)return [];
+      const value=bridge.getSnapshot();
+      if(value?.status!=='ready'||value.identity?.qqjChatId!==id||!Array.isArray(value.events))return [];
+      const seen=new Set<string>(),duplicates=new Set<string>(),rows:MatterEvidence[]=[];
+      for(const event of value.events){
+        if(seen.has(event.id))duplicates.add(event.id);
+        seen.add(event.id);
+        if(![event.id,event.matterId,event.sourceFloorId,event.sourceFloorMemoryId].every(clean)||
+           event.people?.length!==1||!clean(event.people[0]?.entityId))continue;
+        rows.push({scopeId:id,eventId:event.id,matterId:event.matterId,sourceFloorId:event.sourceFloorId,
+          sourceFloorMemoryId:event.sourceFloorMemoryId,personId:encodeQQJPersonId(id,event.people[0].entityId),
+          description:clean(event.description),object:clean(event.object),title:clean(event.title)});
+      }
+      return rows.filter(r=>!duplicates.has(r.eventId));
+    }catch{return [];}
+  }
   // The current matter reflects rescheduling, closure and manual changes.
   // The event is used only to verify the stable floor, never as an extra alarm.
   function scheduled(id:string,through:number,from:string|null,to:string|null):DueMatter[] {
@@ -88,6 +110,6 @@ export function createQQJWorld({getGlobals=()=>globalThis as Globals,getContext=
     }
     return result;
   }
-  return {people,settings,scope,check,scheduled};
+  return {people,settings,scope,check,scheduled,matterEvidence};
 }
 export type QQJWorld=ReturnType<typeof createQQJWorld>;

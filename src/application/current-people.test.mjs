@@ -139,3 +139,38 @@ test('a duplicate local key resolves to the player across groups and edges, with
  assert.equal(other.foundation.people.length,2);
  assert.notEqual(other.refs.get('N1'),player.id);
 });
+
+test('the unique generated persona copy stays out of the directory after acting, with its private history archived',()=>{
+ const actual={...player,description:'教师'};
+ const old=local('shadow',{identity:'教师',sources:[actual.source]});
+ const state=baseline([old,local('peer',{identity:'教师'})]);
+ state.events=[{id:'event',participantIds:[old.id],description:'个人经历'}];
+ state.knowledge=[{eventId:'event',personId:old.id}];
+ state.activities=[{id:'a',participantIds:[old.id],description:'旧计划'}];
+ const saved=structuredClone(state);
+ for(const source of [state,JSON.parse(JSON.stringify(state))]){
+  const people=currentPeople([actual],source);
+  assert.deepEqual(people.map(p=>p.id),[actual.id,'peer']);
+  const view=projectWorldState('s',[projectSourcePerson(actual)],source);
+  assert.deepEqual(sightPeople(view).people.map(p=>p.id),[actual.id,'peer']);
+  assert.equal(view.knowledge[0].personId,old.id);
+  assert.equal(view.activities.length,0);
+  assert.deepEqual(source,saved);
+ }
+ const related=structuredClone(state);
+ related.foundation.relations.push({fromPersonId:old.id,toPersonId:actual.id});
+ assert.equal(currentPeople([actual],related).length,3);
+ assert.equal(currentPeople([player],state).length,3);
+});
+
+test('the character card reference must match both identities and their construction window',()=>{
+ const card={kind:'character',id:'character:current',label:'当前角色设定'};
+ const owner={...host,sources:[player.source,card]};
+ const copy={...clone,sources:[card,player.source]};
+ const history={events:[{participantIds:[copy.id]}]};
+ const names=rows=>currentPeople([player],{...baseline(rows),...history}).map(p=>p.id);
+ assert.deepEqual(names([owner,{...copy,establishedWindowId:'other',sources:[player.source]}]),[player.id]);
+ assert.deepEqual(names([owner,copy]),[player.id]);
+ for(const patch of [{identity:'校工'},{sources:[card]},{establishedWindowId:'later'},{sources:[card,ledger]}])
+  assert.deepEqual(names([owner,{...copy,...patch}]),[player.id,copy.id]);
+});

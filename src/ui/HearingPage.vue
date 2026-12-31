@@ -6,15 +6,35 @@ import {hearingPosition} from './story-time';
 import {hearingSections} from './hearing-activities';
 import {activityStatusLabel} from './current-activities';
 import SmileAvatar from './SmileAvatar.vue';
+import ApiPresetDialog from './ApiPresetDialog.vue';
 import ModuleHealth from './ModuleHealth.vue';
 
-const props=defineProps<{state:ControllerState;development?:DevelopmentView;stage?:HTMLElement;active?:boolean}>();
+const props=defineProps<{state:ControllerState;development?:DevelopmentView;stage?:HTMLElement;active?:boolean;stopActivity?:(scopeId:string,id:string)=>Promise<void>}>();
 const emit=defineEmits<{person:[id:string]}>();
 const root=ref<HTMLElement>();
 const participantsPopup=ref<HTMLElement>();
 const expanded=ref(new Set<string>());
 const sections=computed(()=>hearingSections(props.state.world));
 const opened=ref(new Set<string>());
+const stopping=ref<{scopeId:string;id:string;body:string}>();
+const saveError=ref('');
+watch([()=>props.state.world.id,()=>props.active],()=>{stopping.value=undefined;});
+function requestStop(id:string,body:string) {
+ const scopeId=props.state.world.id;
+ if(!scopeId)return;
+ saveError.value='';
+ stopping.value={scopeId,id,body};
+}
+async function confirmStop(){
+ const row=stopping.value;
+ if(!row||!props.stopActivity||props.state.busy)return;
+ try{
+  await props.stopActivity(row.scopeId,row.id);
+  if(stopping.value===row)stopping.value=undefined;
+ }catch(error){
+  saveError.value=error instanceof Error?error.message:'保存失败，请重新读取。';
+ }
+}
 const echoWave=[4,7,12,17,12,7,4];
 const scrollRoot=()=>root.value?.closest<HTMLElement>('.bmx-shell-content');
 
@@ -139,7 +159,12 @@ watch(openRoster,(roster,_previous,onCleanup)=>{
        </ol>
       </div>
       <footer class="bmx-hearing-footer">
-       <span class="bmx-task-status" :data-status="row.activity?.status??'experience'" :title="row.activity?.status==='completed'?'整条事项已完成':undefined">{{ !row.activity?'经历':row.activity.status==='active'?'推进中':activityStatusLabel(row.activity) }}</span>
+       <span v-if="row.stopped" class="bmx-task-status" data-status="completed">已停止</span>
+       <button v-else-if="stopActivity&&row.activity&&row.activity.status!=='completed'" type="button" class="bmx-task-status"
+         :data-status="row.activity.status" :disabled="state.busy" aria-haspopup="dialog" @click="requestStop(row.activity.id,row.body)">
+        {{ row.activity.status==='active'?'推进中':activityStatusLabel(row.activity) }}
+       </button>
+       <span v-else class="bmx-task-status" :data-status="row.activity?.status??'experience'" :title="row.activity?.status==='completed'?'整条事项已完成':undefined">{{ !row.activity?'经历':row.activity.status==='active'?'推进中':activityStatusLabel(row.activity) }}</span>
        <small v-if="row.floor!==null" class="bmx-hearing-floor" title="该条最近一次更新时，百面相处理到的正文楼号">#{{ row.floor }}</small>
        <button v-if="row.people.length>3" type="button" class="bmx-hearing-member-group" :aria-label="`查看全部 ${row.people.length} 位参与人物`" :aria-expanded="openRoster?.activityId===row.id" aria-haspopup="dialog" :aria-controls="openRoster?.activityId===row.id?'bmx-hearing-people':undefined" @click="toggleRoster(row.id,$event)">
         <span class="bmx-hearing-avatar-stack" aria-hidden="true"><SmileAvatar v-for="p in row.people.slice(0,3)" :key="p.id" class="bmx-hearing-stacked-avatar" :person-id="p.id" :temperament="p.temperament" :size="18"/></span>
@@ -155,6 +180,9 @@ watch(openRoster,(roster,_previous,onCleanup)=>{
     </template>
    </div>
   </template>
+  <ApiPresetDialog v-if="stopping" title="停止跟进这件事？" :body="stopping.body"
+   :note="saveError||'旧记录会保留在余音里。以后不再推演这件事，也不会转交给其他人。'"
+   confirm-text="停止跟进" :busy="state.busy" @cancel="stopping=undefined" @confirm="confirmStop"/>
   <Teleport v-if="stage&&openRoster" :to="stage">
    <aside id="bmx-hearing-people" ref="participantsPopup" class="bmx-hearing-participants-popup" :class="{'is-docked':openRoster.docked}" :style="openRoster.style" role="dialog" aria-label="参与人物" tabindex="-1" @keydown="rosterKeydown">
     <header><span>参与人物</span><button type="button" class="bmx-hearing-close-people bmx-icon-button" aria-label="关闭参与人物" @click="closeRoster(true)"><i aria-hidden="true"></i></button></header>

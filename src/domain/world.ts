@@ -121,6 +121,8 @@ export interface OffstageLine {
 
 /** The plugin's facts. Graph data is projected from this snapshot and is never stored separately. */
 export interface WorldSnapshot {
+  stoppedActivities?:Activity[];
+  stoppedEvents?:WorldEvent[];
   offstage?:OffstageLine[];
   id: string | null;
   storyTime: StoryTime | null;

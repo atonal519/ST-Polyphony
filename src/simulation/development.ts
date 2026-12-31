@@ -207,7 +207,7 @@ function normalizeLocalActivityIds(activities:Record<string,any>[],events:Record
   });
 }
 
-export function applyDevelopment(input: DevelopmentInput, response: unknown, selection?:{memory:SuppliedMemory;sources?:Map<string,SourceRef>;referenceStages?:SceneStage[];readings?:Map<string,WorldEvent['publication']>;acceptedEventIds?:Map<string,string>}): DevelopmentResult {
+export function applyDevelopment(input: DevelopmentInput, response: unknown, selection?:{memory:SuppliedMemory;sources?:Map<string,SourceRef>;referenceStages?:SceneStage[];readings?:Map<string,WorldEvent['publication']>;acceptedEventIds?:Map<string,string>;acceptedActivityIds?:Map<string,string>}): DevelopmentResult {
   const suppliedMemory=selection?.memory??selectWorldMemory(input.people,input.state),initialFoundation=input.state.foundation;
   const suppliedEvents=new Set(suppliedMemory.events.map(event=>event.id));
   const existingEventIds=new Set(input.state.events.map(event=>event.id));
@@ -525,5 +525,7 @@ export function applyDevelopment(input: DevelopmentInput, response: unknown, sel
   const savedActivities=calibrated.activities.map(activity=>(progressed.has(activity.id)||intermediateChanges.has(activity.id))&&!manual(activity)?{...activity,currentStateWindowId:window.id}:activity);
   const lastHearingWindow={id:window.id,checkpointActivityIds:savedActivities.filter(activity=>activity.currentStateWindowId===window.id).map(activity=>activity.id)};
   const state:NpcWorldState={...calibrated,...rhythm,...(input.state.worldBaseline?{worldBaseline:{...input.state.worldBaseline,needsCurrentDevelopment:false}}:{}),activities:savedActivities,lastHearingWindow,processedThroughSeq:Math.max(input.state.processedThroughSeq??0,throughSeq),currentTimeStartedThroughSeq:Math.max(input.state.currentTimeStartedThroughSeq??0,throughSeq),automaticDevelopmentEnabled:true,developmentOnstagePersonIds:boundary.onstagePersonIds,simulationRanges:[...(input.state.simulationRanges??[]),window],storyTime:referenceCurrent||olderClock?input.state.storyTime:validEnd?{text:formalClock??to.text,source}:input.initial?null:input.state.storyTime};
+  if(selection?.acceptedActivityIds)for(const [key,id] of activityRefs)
+    if(!ambiguousActivityKeys.has(key)&&savedActivities.some(a=>a.id===id))selection.acceptedActivityIds.set(key,id);
   return{state:discardInvalidAtmospheres(state),window,addedEvents,addedKnowledge,changedActivities:changed.length,boundaryRejections:boundary.rejected,calibrationRejections,acceptedWork,submittedWork,noNewWork};
 }
